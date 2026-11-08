@@ -413,7 +413,7 @@ function renderBranches(){
   $('branches').innerHTML = `<span class="bchip" aria-pressed="true">${esc(branch)}${n ? `<span class="n">${n}</span>` : ''}</span><button class="btn sm ghost" id="switchBranch">تغيير الفرع</button>`;
 }
 // Branches that only record daily sales: the shortages tab is hidden for them.
-const SALES_ONLY = new Set(['السوق كيو - مخرج 17', 'السوق كيو - التحلية']);
+const SALES_ONLY = new Set(['السوق كيو - مخرج 17', 'السوق كيو - النسيم']);
 function openBranch(b){
   branch = b; ls.set('branch', b);
   if (!carts[b]){ try { carts[b] = JSON.parse(ls.get('cart:' + b) || '{}'); } catch { carts[b] = {}; } }
