@@ -169,6 +169,11 @@ main{padding-block:16px 120px}
 .attlog small{display:block;color:var(--muted);font-size:12px}
 .att-in{color:var(--ok,#2E7D4F);font-weight:700}.att-out{color:var(--coral,#E7634A);font-weight:700}
 .att-miss{color:var(--coral,#E7634A)}
+.stchip{display:inline-block;font-size:11.5px;font-weight:600;padding:1px 8px;border-radius:999px;background:var(--line);color:var(--muted);white-space:nowrap}
+.stchip.ok{background:#E2F3E8;color:#2E7D4F}.stchip.warn{background:#FDF1D6;color:#8A5A00}.stchip.bad{background:#FDEAE5;color:#C0392B}.stchip.info{background:#E7E6F3;color:#292663}.stchip.muted{background:var(--line);color:var(--muted)}
+.attres{font-weight:600;font-size:14px}
+.attsum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;font-size:12.5px;color:var(--muted)}
+.attsum span{background:var(--bg,#f5f5fa);border-radius:10px;padding:8px 4px}.attsum b{display:block;font-size:18px;color:var(--ink,#292663)}.attsum .bad b{color:#C0392B}
 .btn.off{opacity:.45}
 .tabs{flex-wrap:wrap}
 
@@ -1039,34 +1044,74 @@ $('pDel').onclick = async () => {
 if (adminPin) $('tab-settings').hidden = false;
 if (new URLSearchParams(location.search).get('view') === 'settings') { $('tab-settings').hidden = false; setTimeout(() => showTab('settings'), 0); }
 
-// ---------- Attendance: check in / out with the phone's location and street name ----------
-let attRows = null, attBusy = '', attMsg = '', attRep = null, attDate = todayKey();
+// ---------- Attendance: check in / out with the phone's location, leave requests, the monthly register ----------
+const LEAVE_TYPES = ['راحة أسبوعية', 'إجازة سنوية', 'إجازة مرضية', 'إجازة اضطرارية', 'أخرى'];
+const ST_CLASS = { 'حاضرة': 'ok', 'متأخرة': 'warn', 'إجازة': 'info', 'راحة': 'muted', 'غياب': 'bad' };
+let attRows = null, attMine = null, attBusy = '', attMsg = '', attResult = '', attLvBusy = false, attLvMsg = '', attLvImg = '';
+let attRep = null, attDate = todayKey(), attView = 'day', attMonth = todayKey().slice(0, 7), attMonthRep = null, attLeaves = null;
 const attHours = (a, b) => { const m = (+b.slice(0, 2) * 60 + +b.slice(3, 5)) - (+a.slice(0, 2) * 60 + +a.slice(3, 5)); return m > 0 ? `${Math.floor(m / 60)} س ${m % 60} د` : ''; };
+const fmtMin = m => m ? `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ''}` : '—';
 const fmtClock = t => { if (!t) return ''; const h = +t.slice(0, 2); return `${h % 12 || 12}:${t.slice(3, 5)} ${h < 12 ? 'ص' : 'م'}`; };
+const fmtDist = d => d == null ? '' : d >= 1000 ? `${(d / 1000).toFixed(1)} كم` : `${d} م`;
+const dayLabel = d => new Date(d + 'T12:00:00').toLocaleDateString('ar-SA-u-ca-gregory-nu-latn', { weekday: 'short', day: 'numeric', month: 'short' });
+const stChip = (st, extra = '') => st ? `<span class="stchip ${ST_CLASS[st] || ''}">${st}${extra}</span>` : '<span class="stchip">—</span>';
+
 async function openAtt(){
   renderAtt();
   if (!branch) return;
-  try { const r = await call('attendDay', { branch, pin: branchPin(branch) }); if (!r.error){ attRows = r.rows; renderAtt(); } } catch {}
+  const p = { branch, pin: branchPin(branch) };
+  try {
+    const [d, m] = await Promise.all([call('attendDay', p), call('attendMine', p)]);
+    if (!d.error) attRows = d.rows;
+    if (!m.error) attMine = m;
+    renderAtt();
+  } catch {}
 }
 function renderAtt(){
   const v = $('view-att');
   if (!branch){ v.innerHTML = `<div class="notice"><b>اكتبي رمز فرعك</b> عشان تسجلين حضورك.<br><button class="btn" id="loginBtn4" style="margin-top:10px">إدخال الرمز</button></div>`; return; }
+  const keepLv = v.querySelector('#lvForm') ? Object.fromEntries(['lvType', 'lvFrom', 'lvTo', 'lvReason'].map(id => [id, $(id).value])) : null;
   const rows = attRows || [], ins = rows.filter(r => r.type === 'in'), outs = rows.filter(r => r.type === 'out');
   const first = ins[0], last = outs[outs.length - 1];
-  const state = !first ? 'ما سجلتي حضور اليوم' : last && last.time >= first.time ? `انصرفتي ${fmtClock(last.time)} · مدة الدوام ${attHours(first.time, last.time)}` : `حاضرة من ${fmtClock(first.time)}`;
+  const state = !first ? 'ما سجلتي حضور اليوم' : last && last.time >= first.time ? `انصرفتي ${fmtClock(last.time)} · مدة الدوام ${attHours(first.time, last.time) || 'أقل من دقيقة'}` : `حاضرة من ${fmtClock(first.time)}`;
+  const reg = attMine && attMine.reg, sum = reg && reg.sum;
+  const today = todayKey();
   v.innerHTML = `
   <div class="scard">
     <h3 style="font-size:16px">حضور فرع ${esc(branch)} — ${fmtDate(Date.now())}</h3>
-    <div class="hint">${attRows ? esc(state) : 'جاري التحميل…'}</div>
+    <div class="hint">${attRows ? esc(state) : 'جاري التحميل…'}${attMine && attMine.start != null ? ` · بداية الدوام ${fmtClock(String(Math.floor(attMine.start / 60)).padStart(2, '0') + ':' + String(attMine.start % 60).padStart(2, '0'))}` : ''}</div>
     <label class="field"><span class="label">اسمك</span><input id="attName" value="${esc($('pname').value || ls.get('name') || '')}" placeholder="اكتبي اسمك" autocomplete="name"></label>
     <div class="attbtns">
       <button class="btn" id="attIn"${attBusy ? ' disabled' : ''}>${attBusy === 'in' ? 'جاري التسجيل…' : 'تسجيل حضور'}</button>
       <button class="btn ghost" id="attOut"${attBusy || !first ? ' disabled' : ''}>${attBusy === 'out' ? 'جاري التسجيل…' : 'تسجيل انصراف'}</button>
     </div>
     ${attMsg ? `<div class="hint" style="color:var(--coral,#E7634A)">${esc(attMsg)}</div>` : ''}
-    <div class="hint">يطلب الجوال إذن الموقع، اضغطي «سماح». يتسجل الوقت ومكانك واسم الشارع.</div>
+    ${attResult ? `<div class="attres">${attResult}</div>` : ''}
+    <div class="hint">يطلب الجوال إذن الموقع، اضغطي «سماح» وخلي الـGPS شغال. يتسجل الوقت ومكانك واسم الشارع.</div>
   </div>
-  ${rows.length ? `<div class="scard"><h3 style="font-size:15px">تسجيلات اليوم</h3><ul class="attlog">${rows.map(r => `<li><span><span class="${r.type === 'in' ? 'att-in' : 'att-out'}">${r.type === 'in' ? 'حضور' : 'انصراف'}</span> ${fmtClock(r.time)}<small>${esc(r.address || 'بدون اسم شارع')}</small></span><a href="${esc(r.map)}" target="_blank" rel="noopener">الخريطة</a></li>`).join('')}</ul></div>` : ''}`;
+  ${rows.length ? `<div class="scard"><h3 style="font-size:15px">تسجيلات اليوم</h3><ul class="attlog">${rows.map(r => `<li><span><span class="${r.type === 'in' ? 'att-in' : 'att-out'}">${r.type === 'in' ? 'حضور' : 'انصراف'}</span> ${fmtClock(r.time)}${r.inside === true ? ' <span class="stchip ok">في الفرع</span>' : r.inside === false ? ` <span class="stchip bad">بعيدة ${fmtDist(r.dist)}</span>` : ''}${r.late > 0 ? ` <span class="stchip warn">متأخرة ${r.late} د</span>` : ''}<small>${esc(r.address || 'بدون اسم شارع')}</small></span><a href="${esc(r.map)}" target="_blank" rel="noopener">الخريطة</a></li>`).join('')}</ul></div>` : ''}
+  <div class="scard" id="lvForm">
+    <h3 style="font-size:15px">طلب إجازة</h3>
+    <div class="hint">لكل بنت يوم راحة في الأسبوع. إذا ما سجلتيه، أول يوم بدون حضور في الأسبوع ينحسب راحة، والباقي غياب.</div>
+    <label class="field"><span class="label">النوع</span><select id="lvType" class="brandsel">${LEAVE_TYPES.map(t => `<option>${t}</option>`).join('')}</select></label>
+    <div class="attbtns">
+      <label class="field"><span class="label">من</span><input type="date" id="lvFrom" value="${today}"></label>
+      <label class="field"><span class="label">إلى</span><input type="date" id="lvTo" value="${today}"></label>
+    </div>
+    <label class="field"><span class="label">السبب (اختياري)</span><input id="lvReason" maxlength="200" placeholder="مثال: مراجعة مستشفى"></label>
+    <label class="field"><span class="label">مرفق، مثل العذر الطبي (اختياري)</span><input type="file" id="lvImg" accept="image/*"></label>
+    ${attLvImg ? '<div class="hint">✓ الصورة جاهزة</div>' : ''}
+    <button class="btn" id="lvSend"${attLvBusy ? ' disabled' : ''}>${attLvBusy ? 'جاري الإرسال…' : 'إرسال الطلب'}</button>
+    ${attLvMsg ? `<div class="hint" style="color:var(--coral,#E7634A)">${esc(attLvMsg)}</div>` : ''}
+    ${attMine && attMine.leaves.length ? `<ul class="attlog">${attMine.leaves.slice(0, 6).map(l => `<li><span>${esc(l.type)} · ${l.from === l.to ? dayLabel(l.from) : `${dayLabel(l.from)} ← ${dayLabel(l.to)}`}<small>${esc(l.reason || '')}${l.note ? ' · المسؤول: ' + esc(l.note) : ''}</small></span><span class="stchip ${l.status === 'موافق عليها' ? 'ok' : l.status === 'مرفوضة' ? 'bad' : 'warn'}">${esc(l.status)}</span></li>`).join('')}</ul>` : ''}
+  </div>
+  ${sum ? `<div class="scard">
+    <h3 style="font-size:15px">شهري (${monthName(attMine.month)})</h3>
+    ${reg.notStarted ? '<div class="hint">يبدأ الحساب من أول تسجيل حضور.</div>' : `
+    <div class="attsum"><span><b>${sum.present}</b>حضور</span><span><b>${sum.late}</b>تأخير</span><span><b>${sum.rest}</b>راحة</span><span><b>${sum.leave}</b>إجازة</span><span class="bad"><b>${sum.absent}</b>غياب</span><span><b>${fmtMin(sum.minutes)}</b>ساعات</span></div>
+    <ul class="attlog">${reg.days.slice().reverse().map(d => `<li><span>${dayLabel(d.date)}${d.in ? `<small>${fmtClock(d.in)}${d.out ? ' ← ' + fmtClock(d.out) : ''}${d.late ? ` · متأخرة ${d.late} د` : ''}</small>` : d.leave ? `<small>${esc(d.leave)}</small>` : ''}</span>${stChip(d.st)}</li>`).join('')}</ul>`}
+  </div>` : ''}`;
+  if (keepLv) Object.entries(keepLv).forEach(([id, val]) => { if ($(id)) $(id).value = val; });
 }
 // Street name from the coordinates (OpenStreetMap, then a second free service as fallback).
 async function streetName(lat, lng){
@@ -1081,10 +1126,18 @@ async function streetName(lat, lng){
     return [j.locality, j.city, j.principalSubdivision].filter(Boolean).join('، ');
   } catch { return ''; }
 }
-function getPosition(){
+// Keeps listening to the GPS for up to 15 s and stops at the first reading within 30 m; returns the best one.
+function getPosition(onProgress){
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej({ code: 0 });
-    navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    let best = null, done = false;
+    const finish = () => { if (done) return; done = true; navigator.geolocation.clearWatch(id); clearTimeout(t); best ? res(best) : rej({ code: 3 }); };
+    const id = navigator.geolocation.watchPosition(p => {
+      if (!best || p.coords.accuracy < best.coords.accuracy) best = p;
+      onProgress && onProgress(Math.round(best.coords.accuracy));
+      if (best.coords.accuracy <= 30) finish();
+    }, e => { if (e.code === 1){ done = true; navigator.geolocation.clearWatch(id); clearTimeout(t); rej(e); } }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+    const t = setTimeout(finish, 15000);
   });
 }
 async function attMark(type){
@@ -1092,44 +1145,144 @@ async function attMark(type){
   const name = ($('attName') && $('attName').value.trim()) || '';
   if (!name){ attMsg = 'اكتبي اسمك أول.'; renderAtt(); return; }
   ls.set('name', name); $('pname').value = name;
-  attBusy = type; attMsg = ''; renderAtt();
+  attBusy = type; attMsg = ''; attResult = 'جاري تحديد موقعك بدقة…'; renderAtt();
   try {
     let pos;
-    try { pos = await getPosition(); }
-    catch (e) { throw new Error(e.code === 1 ? 'لازم تسمحين للموقع: من إعدادات المتصفح ← الموقع ← سماح، وبعدها جربي مرة ثانية.' : 'ما قدرنا نحدد موقعك. شغلي الموقع (GPS) وجربي مرة ثانية.'); }
+    try { pos = await getPosition(acc => { attResult = `جاري تحديد موقعك بدقة… (±${acc} م)`; const r = document.querySelector('#view-att .attres'); if (r) r.textContent = attResult; }); }
+    catch (e) { throw new Error(e.code === 1 ? 'لازم تسمحين للموقع: من إعدادات المتصفح ← الموقع ← سماح، وبعدها جربي مرة ثانية.' : 'ما قدرنا نحدد موقعك. شغلي الموقع (GPS) وقربي من باب المحل وجربي مرة ثانية.'); }
     const { latitude: lat, longitude: lng, accuracy: acc } = pos.coords;
+    attResult = 'جاري الحفظ…'; renderAtt();
     const address = await streetName(lat, lng);
     const r = await call('attendMark', { branch, pin: branchPin(branch), type, lat, lng, acc, address, promoter: name });
     if (r.error) throw new Error(r.status === 401 ? 'رمز الفرع تغيّر. اكتبي الرمز الجديد.' : 'ما انحفظ، جربي مرة ثانية.');
-    toast(`${type === 'in' ? 'تم تسجيل الحضور' : 'تم تسجيل الانصراف'} ${fmtClock(r.time)} ✓`);
+    attResult = `✓ ${type === 'in' ? 'تم تسجيل الحضور' : 'تم تسجيل الانصراف'} ${fmtClock(r.time)}` +
+      (r.inside === true ? ` · في الفرع (${fmtDist(r.dist)})` : r.inside === false ? ` · ⚠ أنتِ بعيدة عن الفرع ${fmtDist(r.dist)}` : '') +
+      (r.late > 0 ? ` · متأخرة ${r.late} دقيقة` : '') + (acc > 100 ? ' · دقة الموقع ضعيفة' : '');
+    toast(type === 'in' ? 'تم تسجيل الحضور ✓' : 'تم تسجيل الانصراف ✓');
     attBusy = ''; await openAtt();
   } catch (e) {
     attMsg = e.message && /[؀-ۿ]/.test(e.message) ? e.message : 'تعذر الاتصال. تأكدي من الإنترنت.';
-    attBusy = ''; renderAtt();
+    attResult = ''; attBusy = ''; renderAtt();
   }
+}
+async function leaveSend(){
+  if (attLvBusy) return;
+  const name = ($('attName') && $('attName').value.trim()) || ls.get('name') || '';
+  const body = { branch, pin: branchPin(branch), type: $('lvType').value, from: $('lvFrom').value, to: $('lvTo').value || $('lvFrom').value, reason: $('lvReason').value.trim(), promoter: name, img: attLvImg };
+  if (!name){ attLvMsg = 'اكتبي اسمك فوق أول.'; renderAtt(); return; }
+  if (!body.from || body.to < body.from){ attLvMsg = 'تأكدي من التواريخ.'; renderAtt(); return; }
+  attLvBusy = true; attLvMsg = ''; renderAtt();
+  try {
+    const r = await call('leaveRequest', body);
+    if (r.error) throw new Error(r.error === 'too_long' ? 'المدة طويلة، الحد 60 يوم.' : 'ما انرسل، جربي مرة ثانية.');
+    toast(body.type === 'راحة أسبوعية' ? 'تم تسجيل يوم الراحة ✓' : 'تم إرسال طلب الإجازة ✓');
+    attLvImg = ''; attLvBusy = false;
+    const keep = $('lvForm'); if (keep) keep.remove();   // fresh form after sending
+    await openAtt();
+  } catch (e) { attLvMsg = /[؀-ۿ]/.test(e.message || '') ? e.message : 'تعذر الاتصال. تأكدي من الإنترنت.'; attLvBusy = false; renderAtt(); }
+}
+// A phone photo is shrunk to a small JPEG so it fits in one sheet cell.
+async function shrinkPhoto(f){
+  const bmp = await createImageBitmap(f);
+  let size = 900, q = 0.75, out = '';
+  for (let i = 0; i < 10; i++){
+    const s = Math.min(1, size / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height);
+    out = c.toDataURL('image/jpeg', q);
+    if (out.length <= 46000) return out;
+    if (q > 0.45) q -= 0.1; else size = Math.round(size * 0.8);
+  }
+  return '';
 }
 $('view-att').addEventListener('click', e => {
   if (e.target.id === 'attIn') attMark('in');
   else if (e.target.id === 'attOut') attMark('out');
+  else if (e.target.id === 'lvSend') leaveSend();
 });
-// Board: who checked in on a day, when, how long and where.
+$('view-att').addEventListener('change', async e => {
+  if (e.target.id === 'lvFrom' && $('lvTo').value < e.target.value) $('lvTo').value = e.target.value;
+  if (e.target.id === 'lvImg' && e.target.files[0]){
+    try { attLvImg = await shrinkPhoto(e.target.files[0]); attLvMsg = attLvImg ? '' : 'الصورة كبيرة، جربي صورة ثانية.'; } catch { attLvMsg = 'تعذر قراءة الصورة.'; }
+    renderAtt();
+  }
+});
+
+// ---------- Board: today / month register / leaves ----------
 async function loadAttReport(){
   if (!adminPin) return;
-  try { const r = await call('attendReport', { admin: true, pin: adminPin, date: attDate }); if (!r.error){ attRep = r; if (curTab === 'board' && !$('view-board').contains(document.activeElement)) renderBoard(); } } catch {}
+  try {
+    if (attView === 'day'){ const r = await call('attendReport', { admin: true, pin: adminPin, date: attDate }); if (!r.error) attRep = r; }
+    if (attView === 'month'){ const r = await call('attendMonth', { admin: true, pin: adminPin, month: attMonth }); if (!r.error) attMonthRep = r; }
+    if (attView === 'leaves' || !attLeaves){ const r = await call('adminLeaves', { admin: true, pin: adminPin }); if (!r.error) attLeaves = r.leaves; }
+    if (curTab === 'board' && !$('view-board').contains(document.activeElement)) renderBoard();
+  } catch {}
 }
 function attBoardHTML(){
-  const rows = (attRep && attRep.date === attDate) ? attRep.rows : null;
-  const body = !rows ? '<div class="notice">جاري تحميل الحضور…</div>' : `<div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>البرموتر</th><th>الحضور</th><th>الانصراف</th><th>المدة</th><th>المكان</th></tr></thead><tbody>${
-    BRANCHES.map(b => {
-      const rs = rows.filter(r => r.branch === b), i = rs.find(r => r.type === 'in'), o = rs.filter(r => r.type === 'out').pop();
-      if (!i && !o) return `<tr><td>${esc(b)}</td><td colspan="5" class="att-miss">ما سجلت حضور</td></tr>`;
-      const at = i || o;
-      return `<tr><td>${esc(b)}</td><td>${esc(at.promoter)}</td><td>${i ? fmtClock(i.time) : '—'}</td><td>${o ? fmtClock(o.time) : '—'}</td><td>${i && o ? attHours(i.time, o.time) : ''}</td><td>${esc(at.address || '')} <a href="${esc(at.map)}" target="_blank" rel="noopener">الخريطة</a></td></tr>`;
-    }).join('')}</tbody></table></div>`;
-  const n = rows ? new Set(rows.filter(r => r.type === 'in').map(r => r.branch)).size : 0;
-  return `<div class="section-h"><div><h2>الحضور</h2>${rows ? `<span class="stk-note">${n} من ${BRANCHES.length} فرع سجلوا حضور</span>` : ''}</div><input type="date" id="attDate" value="${attDate}" max="${todayKey()}" class="brandsel"></div>${body}`;
+  const pending = (attLeaves || []).filter(l => l.status === 'بانتظار الموافقة').length;
+  const seg = `<div class="seg" data-seg="att">${[['day', 'اليوم'], ['month', 'الشهر'], ['leaves', `الإجازات${pending ? ` (${pending})` : ''}`]].map(([k, l]) => `<button data-v="${k}" aria-pressed="${k === attView}">${l}</button>`).join('')}</div>`;
+  let body = '', tools = '';
+  if (attView === 'day'){
+    tools = `<input type="date" id="attDate" value="${attDate}" max="${todayKey()}" class="brandsel">`;
+    const rows = (attRep && attRep.date === attDate) ? attRep.rows : null, lv = (attRep && attRep.leaves) || [];
+    body = !rows ? '<div class="notice">جاري تحميل الحضور…</div>' : `<div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>البرموتر</th><th>الحضور</th><th>الانصراف</th><th>المدة</th><th>في الفرع</th><th>المكان</th></tr></thead><tbody>${
+      BRANCHES.map(b => {
+        const rs = rows.filter(r => r.branch === b), i = rs.find(r => r.type === 'in'), o = rs.filter(r => r.type === 'out').pop();
+        if (!i && !o){ const l = lv.find(x => x.branch === b); return `<tr><td>${esc(b)}</td><td colspan="6">${l ? `${stChip(l.type === 'راحة أسبوعية' ? 'راحة' : 'إجازة')} ${esc(l.promoter)} · ${esc(l.type)}` : '<span class="att-miss">ما سجلت حضور</span>'}</td></tr>`; }
+        const at = i || o;
+        return `<tr><td>${esc(b)}</td><td>${esc(at.promoter)}</td><td>${i ? fmtClock(i.time) : '—'}${i && i.late > 0 ? ` <span class="stchip warn">+${i.late} د</span>` : ''}</td><td>${o ? fmtClock(o.time) : '—'}</td><td>${i && o ? attHours(i.time, o.time) : ''}</td><td>${at.inside === true ? `<span class="stchip ok">✓ ${fmtDist(at.dist)}</span>` : at.inside === false ? `<span class="stchip bad">بعيدة ${fmtDist(at.dist)}</span>` : '<span class="hint">ما فيه موقع للفرع</span>'}</td><td>${esc(at.address || '')} <a href="${esc(at.map)}" target="_blank" rel="noopener">الخريطة</a></td></tr>`;
+      }).join('')}</tbody></table></div>`;
+    if (rows) tools = `<span class="stk-note">${new Set(rows.filter(r => r.type === 'in').map(r => r.branch)).size} من ${BRANCHES.length} فرع سجلوا حضور</span>` + tools;
+  } else if (attView === 'month'){
+    tools = `<input type="month" id="attMonth" value="${attMonth}" max="${todayKey().slice(0, 7)}" class="brandsel">${attMonthRep && attMonthRep.month === attMonth ? '<button class="btn sm" id="attXl">Excel</button>' : ''}`;
+    const R = attMonthRep && attMonthRep.month === attMonth ? attMonthRep : null;
+    body = !R ? '<div class="notice">جاري تحميل سجل الشهر…</div>' : `<div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>البرموتر</th><th>حضور</th><th>تأخير</th><th>راحة</th><th>إجازة</th><th>غياب</th><th>الساعات</th><th>خارج الفرع</th></tr></thead><tbody>${
+      BRANCHES.map(b => { const x = R.branches[b]; if (!x) return ''; const s = x.sum, who = (x.days.slice().reverse().find(d => d.promoter) || {}).promoter || '';
+        return x.notStarted ? `<tr><td>${esc(b)}</td><td colspan="8" class="hint">ما بدأت تسجل حضور</td></tr>` :
+          `<tr><td>${esc(b)}</td><td>${esc(who)}</td><td>${s.present}</td><td>${s.late ? `${s.late} (${s.lateMin} د)` : '0'}</td><td>${s.rest}</td><td>${s.leave}</td><td${s.absent ? ' class="att-miss"' : ''}>${s.absent}</td><td>${fmtMin(s.minutes)}</td><td${s.outside ? ' class="att-miss"' : ''}>${s.outside}</td></tr>`; }).join('')}</tbody></table></div>
+      <div class="hint" style="margin-top:6px">كل بنت 6 أيام دوام ويوم راحة: أول يوم بالأسبوع (السبت ← الجمعة) بدون حضور ولا إجازة ينحسب راحة، والباقي غياب.${R.startAll ? ` الحساب يبدأ من ${R.startAll}.` : ' كل فرع يبدأ حسابه من أول تسجيل حضور له.'}</div>`;
+  } else {
+    const L = attLeaves;
+    body = !L ? '<div class="notice">جاري تحميل الإجازات…</div>' : !L.length ? '<div class="notice">ما فيه طلبات إجازة.</div>' : `<div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>البرموتر</th><th>النوع</th><th>المدة</th><th>السبب</th><th>الحالة</th><th></th></tr></thead><tbody>${
+      L.map(l => `<tr><td>${esc(l.branch)}</td><td>${esc(l.promoter)}</td><td>${esc(l.type)}</td><td>${l.from === l.to ? dayLabel(l.from) : `${dayLabel(l.from)} ← ${dayLabel(l.to)}`} (${l.days} يوم)</td><td>${esc(l.reason || '')}${l.hasImg ? ` <button class="btn sm ghost" data-lvimg="${esc(l.id)}">المرفق</button>` : ''}</td><td><span class="stchip ${l.status === 'موافق عليها' ? 'ok' : l.status === 'مرفوضة' ? 'bad' : 'warn'}">${esc(l.status)}</span></td><td style="white-space:nowrap">${l.status !== 'موافق عليها' ? `<button class="btn sm" data-lvset="ok" data-id="${esc(l.id)}">موافقة</button> ` : ''}${l.status !== 'مرفوضة' ? `<button class="btn sm danger" data-lvset="no" data-id="${esc(l.id)}">رفض</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  }
+  return `<div class="section-h"><div><h2>الحضور والإجازات</h2></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${tools}</div></div>${seg}${body}`;
 }
-$('view-board').addEventListener('change', e => { if (e.target.id === 'attDate'){ attDate = e.target.value || todayKey(); attRep = null; renderBoard(); loadAttReport(); } });
+$('view-board').addEventListener('change', e => {
+  if (e.target.id === 'attDate'){ attDate = e.target.value || todayKey(); attRep = null; renderBoard(); loadAttReport(); }
+  if (e.target.id === 'attMonth'){ attMonth = e.target.value || todayKey().slice(0, 7); attMonthRep = null; renderBoard(); loadAttReport(); }
+});
+$('view-board').addEventListener('click', async e => {
+  const sb = e.target.closest('.seg[data-seg="att"] button');
+  if (sb){ e.stopPropagation(); attView = sb.dataset.v; renderBoard(); loadAttReport(); return; }
+  const set = e.target.closest('[data-lvset]');
+  if (set){
+    set.disabled = true;
+    const r = await call('adminLeaveSet', { admin: true, pin: adminPin, id: set.dataset.id, status: set.dataset.lvset }).catch(() => null);
+    toast(r && !r.error ? (set.dataset.lvset === 'ok' ? 'تمت الموافقة ✓' : 'تم الرفض') : 'تعذر الحفظ');
+    attLeaves = null; attMonthRep = null; attRep = null; loadAttReport(); return;
+  }
+  const im = e.target.closest('[data-lvimg]');
+  if (im){
+    const w = window.open('', '_blank');
+    const r = await call('adminLeaveImg', { admin: true, pin: adminPin, id: im.dataset.lvimg }).catch(() => null);
+    if (w && r && r.img) w.document.write(`<title>المرفق</title><img src="${r.img}" style="max-width:100%">`); else if (w) w.close();
+    return;
+  }
+  if (e.target.id === 'attXl' && attMonthRep) attXlsx(attMonthRep);
+}, true);
+function attXlsx(R){
+  const wb = XLSX.utils.book_new();
+  const sheet = (aoa, name, cols) => { const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!views'] = [{ RTL: true }]; ws['!cols'] = cols.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, name); };
+  const names = BRANCHES.filter(b => R.branches[b]);
+  sheet([['الفرع', 'البرموتر', 'أيام الحضور', 'مرات التأخير', 'دقائق التأخير', 'راحة', 'إجازة', 'غياب', 'ساعات الدوام', 'حضور خارج الفرع'],
+    ...names.map(b => { const x = R.branches[b], s = x.sum; return [b, (x.days.slice().reverse().find(d => d.promoter) || {}).promoter || '', s.present, s.late, s.lateMin, s.rest, s.leave, s.absent, Math.round(s.minutes / 6) / 10, s.outside]; })],
+    'ملخص الشهر', [22, 16, 11, 11, 12, 8, 8, 8, 12, 14]);
+  sheet([['التاريخ', 'الفرع', 'البرموتر', 'الحالة', 'الحضور', 'الانصراف', 'المدة (ساعة)', 'تأخير (دقيقة)', 'في الفرع', 'المسافة (متر)', 'العنوان', 'الإجازة', 'الخريطة'],
+    ...names.flatMap(b => R.branches[b].days.map(d => [d.date, b, d.promoter || '', d.st || '', d.in || '', d.out || '', d.minutes ? Math.round(d.minutes / 6) / 10 : '', d.late || '', d.inside === true ? 'نعم' : d.inside === false ? 'لا' : '', d.dist ?? '', d.address || '', d.leave || '', d.map || '']))],
+    'تفصيلي', [11, 20, 14, 9, 8, 8, 10, 10, 8, 10, 30, 14, 30]);
+  XLSX.writeFile(wb, `الحضور والغياب ${R.month}.xlsx`);
+}
 
 // ---------- Install as an app ----------
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
