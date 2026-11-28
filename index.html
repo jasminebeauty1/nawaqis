@@ -339,6 +339,12 @@ td.tot{font-weight:700;color:var(--accent)}
     </form>
   </div>
 </div>
+<div class="sheet" id="locSheet" hidden>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="locTitle" style="max-width:420px">
+    <div class="hd"><div><h2 id="locTitle">📍 السماح بالموقع</h2><p>عشان تسجلين حضورك وانصرافك</p></div><button class="x" id="locClose" aria-label="إغلاق">×</button></div>
+    <div class="bd" id="locBody"></div>
+  </div>
+</div>
 <div class="toast" id="toast" hidden></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -1056,9 +1062,46 @@ const fmtDist = d => d == null ? '' : d >= 1000 ? `${(d / 1000).toFixed(1)} كم
 const dayLabel = d => new Date(d + 'T12:00:00').toLocaleDateString('ar-SA-u-ca-gregory-nu-latn', { weekday: 'short', day: 'numeric', month: 'short' });
 const stChip = (st, extra = '') => st ? `<span class="stchip ${ST_CLASS[st] || ''}">${st}${extra}</span>` : '<span class="stchip">—</span>';
 
+// Location permission: asked up front on the attendance tab with a short explanation; if the phone
+// has blocked it, the sheet explains how to allow it on her phone.
+async function locState(){ try { return (await navigator.permissions.query({ name: 'geolocation' })).state; } catch { return 'unknown'; } }
+function locHowTo(){
+  const ua = navigator.userAgent, ios = /iphone|ipad|ipod/i.test(ua), app = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const steps = ios ? ['افتحي <b>الإعدادات</b> ← <b>الخصوصية والأمان</b> ← <b>خدمات الموقع</b> وتأكدي إنها شغالة.', `في نفس الصفحة اختاري <b>${/crios/i.test(ua) ? 'Chrome' : 'Safari'}</b> ← <b>أثناء الاستخدام</b> أو <b>اسأل</b>.`, 'ارجعي للموقع واضغطي «جربت، أعيدي المحاولة».']
+    : app ? ['اضغطي مطوّلًا على أيقونة التطبيق ← <b>معلومات التطبيق</b>.', '<b>الأذونات</b> ← <b>الموقع</b> ← <b>السماح</b>.', 'تأكدي إن <b>الموقع (GPS)</b> شغال من الشريط فوق في الجوال.']
+    : ['اضغطي على علامة <b>🔒</b> أو <b>ⓘ</b> جنب الرابط فوق في المتصفح.', '<b>الأذونات</b> أو <b>إعدادات الموقع</b> ← <b>الموقع</b> ← <b>سماح</b>.', 'تأكدي إن <b>الموقع (GPS)</b> شغال من الشريط فوق في الجوال، وبعدها حدّثي الصفحة.'];
+  return `<ol style="margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:6px;font-size:14.5px">${steps.map(s => `<li>${s}</li>`).join('')}</ol>`;
+}
+function locShow(denied){
+  $('locBody').innerHTML = denied
+    ? `<div class="hint" style="color:var(--danger);font-size:14px">الموقع مقفل على هذا الجوال، فما نقدر نسجل حضورك.</div>${locHowTo()}<button class="btn" id="locRetry">جربت، أعيدي المحاولة</button>`
+    : `<div style="font-size:14.5px">لتسجيل الحضور والانصراف نحتاج موقعك. بيطلع لك سؤال من الجوال، اضغطي <b>«سماح»</b> أو <b>«السماح أثناء استخدام الموقع»</b>.</div><div class="hint">الموقع ينحفظ بس لحظة تسجيل الحضور والانصراف.</div><button class="btn" id="locAllow">سماح بالموقع</button>`;
+  $('locSheet').hidden = false;
+}
+function locAsk(){
+  $('locAllow') && ($('locAllow').disabled = true);
+  navigator.geolocation.getCurrentPosition(() => { $('locSheet').hidden = true; toast('تم تفعيل الموقع ✓'); },
+    e => { if (e.code === 1) locShow(true); else { $('locSheet').hidden = true; toast('شغلي الموقع (GPS) في الجوال وجربي مرة ثانية'); } },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
+}
+async function locCheck(){
+  if (!navigator.geolocation || !branch) return;
+  const st = await locState();
+  if (st === 'granted') return;
+  if (st === 'unknown'){ if (ls.get('locAsked') === todayKey()) return; ls.set('locAsked', todayKey()); }
+  locShow(st === 'denied');
+}
+$('locClose').addEventListener('click', () => $('locSheet').hidden = true);
+$('locSheet').addEventListener('click', async e => {
+  if (e.target === $('locSheet')) $('locSheet').hidden = true;
+  else if (e.target.id === 'locAllow') locAsk();
+  else if (e.target.id === 'locRetry'){ const st = await locState(); if (st === 'granted'){ $('locSheet').hidden = true; toast('تم تفعيل الموقع ✓'); } else locAsk(); }
+});
+
 async function openAtt(){
   renderAtt();
   if (!branch) return;
+  locCheck();
   const p = { branch, pin: branchPin(branch) };
   try {
     const [d, m] = await Promise.all([call('attendDay', p), call('attendMine', p)]);
@@ -1149,7 +1192,7 @@ async function attMark(type){
   try {
     let pos;
     try { pos = await getPosition(acc => { attResult = `جاري تحديد موقعك بدقة… (±${acc} م)`; const r = document.querySelector('#view-att .attres'); if (r) r.textContent = attResult; }); }
-    catch (e) { throw new Error(e.code === 1 ? 'لازم تسمحين للموقع: من إعدادات المتصفح ← الموقع ← سماح، وبعدها جربي مرة ثانية.' : 'ما قدرنا نحدد موقعك. شغلي الموقع (GPS) وقربي من باب المحل وجربي مرة ثانية.'); }
+    catch (e) { if (e.code === 1) locShow(true); throw new Error(e.code === 1 ? 'الموقع مقفل. اتبعي الخطوات اللي طلعت لك وسمحي بالموقع.' : 'ما قدرنا نحدد موقعك. شغلي الموقع (GPS) وقربي من باب المحل وجربي مرة ثانية.'); }
     const { latitude: lat, longitude: lng, accuracy: acc } = pos.coords;
     attResult = 'جاري الحفظ…'; renderAtt();
     const address = await streetName(lat, lng);
