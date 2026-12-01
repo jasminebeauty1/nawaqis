@@ -1512,7 +1512,14 @@ $('gateForm').addEventListener('submit', async e => {
   if (!pin) return;
   $('gateOk').disabled = true; $('gateErr').textContent = '';
   try {
-    const r = await api('login', { pin });
+    let r;
+    try { r = await api('login', { pin }); }
+    catch (err) {
+      // The manager may type the board PIN here: open the manager console instead of failing.
+      if (err.status !== 401) throw err;
+      await api('auth', { admin: true, pin });
+      ls.set('adminPin', pin); location.href = location.pathname + '?view=board'; return;
+    }
     ls.set('pin:' + r.branch, pin); $('gate').hidden = true; openBranch(r.branch); showTab('home');
   } catch (err) {
     $('gateErr').textContent = err.status === 429 ? 'محاولات كثيرة. انتظري ربع ساعة ثم حاولي مرة أخرى.' : err.status === 401 ? 'الرمز غير صحيح.' : 'تعذر الاتصال. تأكدي من الإنترنت.';
