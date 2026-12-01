@@ -467,7 +467,7 @@ $('pinForm').addEventListener('submit', async e => {
   if (!pin) return;
   $('pinOk').disabled = true;
   try {
-    if (pinCtx.kind === 'admin'){ await api('auth', { admin: true, pin }); adminPin = pin; ls.set('adminPin', pin); $('tab-settings').hidden = false; }
+    if (pinCtx.kind === 'admin'){ await api('auth', { admin: true, pin }); adminPin = pin; ls.set('adminPin', pin); }
     else {
       // The PIN alone identifies the branch.
       const r = await api('login', { pin });
@@ -1210,8 +1210,8 @@ $('pDel').onclick = async () => {
     await loadStProducts();
   } catch { $('pErr').textContent = 'تعذر الحذف. تأكد من الإنترنت.'; }
 };
-if (adminPin) $('tab-settings').hidden = false;
-if (new URLSearchParams(location.search).get('view') === 'settings') { $('tab-settings').hidden = false; setTimeout(() => showTab('settings'), 0); }
+// Settings live in the manager console (الأصناف والصور); the promoters' page never shows that tab.
+if (new URLSearchParams(location.search).get('view') === 'settings') location.replace(location.pathname + '?view=board');
 
 // ---------- Attendance: check in / out with the phone's location, leave requests, the monthly register ----------
 const LEAVE_TYPES = ['راحة أسبوعية', 'إجازة سنوية', 'إجازة مرضية', 'إجازة اضطرارية', 'أخرى'];
@@ -1526,6 +1526,8 @@ $('gateForm').addEventListener('submit', async e => {
   } finally { $('gateOk').disabled = false; }
 });
 
+// The manager (board PIN saved) opening the normal link with no branch signed in goes to the manager console.
+if (!boardView && adminPin && !branchPin(ls.get('branch') || '')) location.replace(location.pathname + '?view=board');
 syncAdminTabs();
 renderBranches(); renderGrid(); renderBasket();
 if (boardView) showTab('board');
