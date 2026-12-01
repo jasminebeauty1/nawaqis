@@ -392,8 +392,8 @@ td.tot{font-weight:700;color:var(--accent)}
 <div class="gate" id="gate" hidden>
   <form class="card" id="gateForm">
     <div class="glogo" id="gateLogo"></div>
-    <h2>نواقص ومبيعات فروع جاسمين</h2>
-    <div class="hint">اكتبي الرمز السري حق فرعك</div>
+    <h2>جاسمين بيوتي — الفروع</h2>
+    <div class="hint">اكتبي الرمز السري حقك</div>
     <input id="gatePin" inputmode="numeric" autocomplete="off" maxlength="8" aria-label="الرمز">
     <div class="hint" id="gateErr" style="color:var(--danger);min-height:1.2em"></div>
     <button class="btn" type="submit" id="gateOk">دخول</button>
@@ -1521,23 +1521,22 @@ $('gateForm').addEventListener('submit', async e => {
   e.preventDefault();
   const pin = $('gatePin').value.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
   if (!pin) return;
-  $('gateOk').disabled = true; $('gateErr').textContent = '';
+  $('gateOk').disabled = true; $('gateOk').textContent = 'جاري الدخول…'; $('gateErr').textContent = '';
   try {
     let r;
     try { r = await api('login', { pin }); }
     catch (err) {
       if (err.status !== 401) throw err;
-      // One link for everyone: the board PIN opens the manager console …
-      try { await api('auth', { admin: true, pin }); ls.set('adminPin', pin); location.href = location.pathname + '?view=board'; return; }
-      catch (e2) { if (e2.status !== 401) throw e2; }
-      // … and a مخازن العناية PIN opens that app, already signed in (same site, so it reads the PIN we leave for it).
+      // One link for everyone: a مخازن العناية PIN opens that app, already signed in (same site, so it reads the PIN we leave for it) …
       if (await makhazenLogin(pin)) return;
-      throw err;
+      // … and the board PIN opens the manager console.
+      await api('auth', { admin: true, pin });
+      ls.set('adminPin', pin); location.href = location.pathname + '?view=board'; return;
     }
     ls.set('pin:' + r.branch, pin); $('gate').hidden = true; openBranch(r.branch); showTab('home');
   } catch (err) {
     $('gateErr').textContent = err.status === 429 ? 'محاولات كثيرة. انتظري ربع ساعة ثم حاولي مرة أخرى.' : err.status === 401 ? 'الرمز غير صحيح.' : 'تعذر الاتصال. تأكدي من الإنترنت.';
-  } finally { $('gateOk').disabled = false; }
+  } finally { $('gateOk').disabled = false; $('gateOk').textContent = 'دخول'; }
 });
 
 // The manager (board PIN saved) opening the normal link with no branch signed in goes to the manager console.
