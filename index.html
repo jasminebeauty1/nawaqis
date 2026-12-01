@@ -740,7 +740,8 @@ const ADM_APPS = [
   ['products', '🏷️', 'الأصناف والصور', 'إضافة وتعديل الأصناف وصورها'],
   ['branches', '🏬', 'الفروع', 'الفروع وقوائم أصنافها'],
   ['ceo', '📊', 'ملخص المدير', 'صفحة المدير التنفيذي', 'ceo.html'],
-  ['hours', '⏱️', 'ملف ساعات الدوام', 'ملف Google للموارد البشرية', 'https://docs.google.com/spreadsheets/d/1OhJShpcG69p5H3BJ9194atBmM_lya01ve-B-B0QDIFU/edit']
+  ['hours', '⏱️', 'ملف ساعات الدوام', 'ملف Google للموارد البشرية', 'https://docs.google.com/spreadsheets/d/1OhJShpcG69p5H3BJ9194atBmM_lya01ve-B-B0QDIFU/edit'],
+  ['mk', '🏪', 'مخازن العناية', 'مبيعات وحضور فروع المخازن', '/makhazen-sales/']
 ];
 const admTitle = m => (ADM_APPS.find(a => a[0] === m) || [])[2] || '';
 const admBar = m => `<div class="admbar"><button data-adm="home">☰ الرئيسية</button>${m && m !== 'home' ? `<span aria-hidden="true">‹</span><b>${admTitle(m)}</b>` : ''}</div>`;
@@ -1495,6 +1496,18 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = 
 $('installBtn').addEventListener('click', async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('installBox').hidden = true; });
 if (!(matchMedia('(display-mode: standalone)').matches || navigator.standalone) && /iphone|ipad|ipod/i.test(navigator.userAgent)){ $('installBox').hidden = false; $('iosHint').hidden = false; }
 
+// ---------- مخازن العناية on the same link ----------
+const MAKHAZEN_API = 'https://script.google.com/macros/s/AKfycbzPpAWM5OM6q4ArHh8KD6WVPfaMGJgdavRnVXlnfUioogtX2ViOwE24idwLQSwcvCdO-g/exec';
+const MAKHAZEN_URL = '/makhazen-sales/';
+async function makhazenLogin(pin){
+  try {
+    const r = await (await fetch(MAKHAZEN_API, { method: 'POST', body: JSON.stringify({ fn: 'login', body: { pin } }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, credentials: 'omit' })).json();
+    if (!r.ok) return false;
+    try { localStorage.setItem('mk_pin', pin); } catch {}
+    location.href = MAKHAZEN_URL; return true;
+  } catch { return false; }
+}
+
 // ---------- Sign-in screen and who sees which tab ----------
 // Promoters sign in on a full-screen card; the purchasing board tab shows only to the board (its PIN or ?view=board).
 const boardView = new URLSearchParams(location.search).get('view') === 'board' || location.hash === '#board';
@@ -1513,10 +1526,13 @@ $('gateForm').addEventListener('submit', async e => {
     let r;
     try { r = await api('login', { pin }); }
     catch (err) {
-      // The manager may type the board PIN here: open the manager console instead of failing.
       if (err.status !== 401) throw err;
-      await api('auth', { admin: true, pin });
-      ls.set('adminPin', pin); location.href = location.pathname + '?view=board'; return;
+      // One link for everyone: the board PIN opens the manager console …
+      try { await api('auth', { admin: true, pin }); ls.set('adminPin', pin); location.href = location.pathname + '?view=board'; return; }
+      catch (e2) { if (e2.status !== 401) throw e2; }
+      // … and a مخازن العناية PIN opens that app, already signed in (same site, so it reads the PIN we leave for it).
+      if (await makhazenLogin(pin)) return;
+      throw err;
     }
     ls.set('pin:' + r.branch, pin); $('gate').hidden = true; openBranch(r.branch); showTab('home');
   } catch (err) {
@@ -1526,6 +1542,8 @@ $('gateForm').addEventListener('submit', async e => {
 
 // The manager (board PIN saved) opening the normal link with no branch signed in goes to the manager console.
 if (!boardView && adminPin && !branchPin(ls.get('branch') || '')) location.replace(location.pathname + '?view=board');
+// A مخازن العناية girl (her PIN saved by that app) opening this link goes back to her app.
+else if (!boardView && !adminPin && !branchPin(ls.get('branch') || '')){ let mk = ''; try { mk = localStorage.getItem('mk_pin') || ''; } catch {} if (mk) location.replace(MAKHAZEN_URL); }
 syncAdminTabs();
 renderBranches(); renderGrid(); renderBasket();
 if (boardView) showTab('board');
