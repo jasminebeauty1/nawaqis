@@ -288,7 +288,6 @@ td.tot{font-weight:700;color:var(--accent)}
         <button role="tab" id="tab-sales" aria-selected="false">المبيعات اليومية</button>
         <button role="tab" id="tab-att" aria-selected="false">الحضور</button>
         <button role="tab" id="tab-board" aria-selected="false">لوحة المشتريات</button>
-        <button role="tab" id="tab-settings" aria-selected="false" hidden>الإعدادات</button>
       </div>
     </div>
     <div id="orderTools" style="display:flex;flex-direction:column;gap:10px">
@@ -681,7 +680,7 @@ let curTab = 'order';
 function showTab(which){
   curTab = which;
   const board = which === 'board', sales = which === 'sales', settings = which === 'settings', att = which === 'att';
-  $('tab-order').setAttribute('aria-selected', which === 'order'); $('tab-sales').setAttribute('aria-selected', sales); $('tab-board').setAttribute('aria-selected', board); $('tab-settings').setAttribute('aria-selected', settings);
+  $('tab-order').setAttribute('aria-selected', which === 'order'); $('tab-sales').setAttribute('aria-selected', sales); $('tab-board').setAttribute('aria-selected', board);
   $('tab-att').setAttribute('aria-selected', att); $('view-att').hidden = !att;
   $('tab-home').setAttribute('aria-selected', which === 'home'); $('view-home').hidden = which !== 'home';
   if (which === 'home') renderHome();
@@ -698,7 +697,6 @@ function showTab(which){
 $('tab-order').addEventListener('click', () => showTab('order'));
 $('tab-sales').addEventListener('click', () => showTab('sales'));
 $('tab-board').addEventListener('click', () => showTab('board'));
-$('tab-settings').addEventListener('click', () => showTab('settings'));
 $('tab-att').addEventListener('click', () => showTab('att'));
 $('tab-home').addEventListener('click', () => showTab('home'));
 // Promoter home: one big button per section (same idea as the manager console).
@@ -1117,7 +1115,7 @@ async function openSettings(){
     if (!stLists.some(l => l.tab === stList)) stList = stLists[0].tab;
     await loadStProducts();
   } catch (e) {
-    if (e.status === 401){ adminPin = ''; ls.set('adminPin', ''); $('tab-settings').hidden = true; return openSettings(); }
+    if (e.status === 401){ adminPin = ''; ls.set('adminPin', ''); return openSettings(); }
     v.innerHTML = '<div class="notice">تعذر التحميل. تأكد من الإنترنت.</div>';
   }
 }
