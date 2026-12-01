@@ -84,7 +84,6 @@ header.top{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background
   .brandmark h1{font-size:17px}
 }
 @media (max-width:380px){
-  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .tabs button{font-size:13px;padding:9px 4px}
 }
 
@@ -247,6 +246,30 @@ td.tot{font-weight:700;color:var(--accent)}
 .order .note{font-size:13px;background:var(--sunk);border-radius:8px;padding:6px 10px}
 @media (max-width:480px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.info .nm{font-size:13px}.brandmark h1{font-size:16px}.logo img{height:30px}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* Product list as rows, like the مخازن العناية app: picture, name, then − qty + on one line. */
+#grid.grid{grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:8px}
+#grid .card{display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-areas:"ph info" "ph step";align-items:center;column-gap:10px;padding:8px}
+#grid .card .ph{grid-area:ph;width:72px;height:72px;aspect-ratio:auto;padding:4px;border-radius:10px;align-self:center}
+#grid .card .info{grid-area:info;padding:0}
+#grid .card .info .nm{-webkit-line-clamp:2;font-size:14px}
+#grid .card .step{grid-area:step;padding:6px 0 0;justify-content:flex-start}
+#grid .card .step input{flex:0 0 64px;width:64px}
+#grid .card .step .outnote{text-align:start;padding:0}
+#grid .card .ph .qbadge{top:2px;left:2px;min-width:22px;height:22px;font-size:12px}
+#grid .card .ph .outtag{top:auto;bottom:4px;left:2px;right:2px;font-size:10.5px;padding:1px 2px}
+@media (max-width:480px){#grid.grid{grid-template-columns:1fr}}
+/* Home screens (manager and promoter): a grid of big section buttons, Odoo-style. */
+.tabs[hidden]{display:none}
+.apps{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
+.app{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;text-align:center;min-height:132px;padding:16px 10px;background:var(--surface);border:1px solid var(--line);border-radius:16px;color:var(--ink);text-decoration:none;cursor:pointer;box-shadow:0 1px 3px rgba(41,38,99,.06)}
+.app:hover{border-color:var(--accent)}
+.app .ic{font-size:34px;line-height:1;width:58px;height:58px;display:grid;place-items:center;border-radius:14px;background:var(--accent-soft);margin-bottom:4px}
+.app b{font-size:15px}
+.app small{font-size:12px;color:var(--muted);line-height:1.4}
+.app .bdg{position:absolute;top:8px;left:8px;background:var(--jasmine);color:var(--jasmine-ink);font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 8px}
+.admbar{display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:15px}
+.admbar button{border:1.5px solid var(--line);background:var(--surface);border-radius:10px;padding:6px 12px;font-weight:700}
+@media (max-width:380px){.apps{grid-template-columns:1fr 1fr;gap:8px}.app{min-height:118px}}
 </style>
 
 </head>
@@ -260,6 +283,7 @@ td.tot{font-weight:700;color:var(--accent)}
         <div><h1>طلب نواقص الفروع</h1><small id="today"></small></div>
       </div>
       <div class="tabs" role="tablist">
+        <button role="tab" id="tab-home" aria-selected="false">الرئيسية</button>
         <button role="tab" id="tab-order" aria-selected="true">طلب نواقص</button>
         <button role="tab" id="tab-sales" aria-selected="false">المبيعات اليومية</button>
         <button role="tab" id="tab-att" aria-selected="false">الحضور</button>
@@ -289,6 +313,7 @@ td.tot{font-weight:700;color:var(--accent)}
   </section>
   <section id="view-sales" hidden></section>
   <section id="view-att" hidden></section>
+  <section id="view-home" hidden></section>
   <section id="view-board" class="board" hidden></section>
   <section id="view-settings" hidden></section>
   <div class="notice" id="installBox" hidden style="margin-top:16px"><button class="btn ghost" id="installBtn" hidden>📲 تثبيت التطبيق على الجوال</button><span id="iosHint" hidden>لتثبيته كتطبيق: اضغطي زر المشاركة تحت ثم «إضافة إلى الشاشة الرئيسية»</span></div>
@@ -442,7 +467,7 @@ $('pinForm').addEventListener('submit', async e => {
   if (!pin) return;
   $('pinOk').disabled = true;
   try {
-    if (pinCtx.kind === 'admin'){ await api('auth', { admin: true, pin }); adminPin = pin; ls.set('adminPin', pin); $('tab-settings').hidden = false; $('tab-board').hidden = false; }
+    if (pinCtx.kind === 'admin'){ await api('auth', { admin: true, pin }); adminPin = pin; ls.set('adminPin', pin); $('tab-settings').hidden = false; }
     else {
       // The PIN alone identifies the branch.
       const r = await api('login', { pin });
@@ -658,6 +683,8 @@ function showTab(which){
   const board = which === 'board', sales = which === 'sales', settings = which === 'settings', att = which === 'att';
   $('tab-order').setAttribute('aria-selected', which === 'order'); $('tab-sales').setAttribute('aria-selected', sales); $('tab-board').setAttribute('aria-selected', board); $('tab-settings').setAttribute('aria-selected', settings);
   $('tab-att').setAttribute('aria-selected', att); $('view-att').hidden = !att;
+  $('tab-home').setAttribute('aria-selected', which === 'home'); $('view-home').hidden = which !== 'home';
+  if (which === 'home') renderHome();
   if (att) openAtt();
   $('view-order').hidden = which !== 'order'; $('orderTools').style.display = which === 'order' ? 'flex' : 'none';
   $('view-sales').hidden = !sales; $('sbar').hidden = !sales || !branch;
@@ -673,6 +700,20 @@ $('tab-sales').addEventListener('click', () => showTab('sales'));
 $('tab-board').addEventListener('click', () => showTab('board'));
 $('tab-settings').addEventListener('click', () => showTab('settings'));
 $('tab-att').addEventListener('click', () => showTab('att'));
+$('tab-home').addEventListener('click', () => showTab('home'));
+// Promoter home: one big button per section (same idea as the manager console).
+function renderHome(){
+  const v = $('view-home');
+  if (!branch){ v.innerHTML = ''; return; }
+  const apps = [
+    ...(SALES_ONLY.has(branch) ? [] : [['order', '🛒', 'طلب نواقص', 'اطلبي الأصناف الناقصة في فرعك']]),
+    ['sales', '📈', 'المبيعات اليومية', 'سجلي كم حبة انباعت اليوم'],
+    ['att', '🕘', 'الحضور والإجازات', 'حضور وانصراف، وطلب إجازة'],
+  ];
+  v.innerHTML = `<div class="apps">${apps.map(([k, ic, t, d]) => `<button class="app" data-home="${k}"><span class="ic">${ic}</span><b>${t}</b><small>${d}</small></button>`).join('')}
+    <a class="app" href="guide.html" target="_blank" rel="noopener"><span class="ic">📘</span><b>طريقة الاستخدام</b><small>شرح بالصور والفيديو</small></a></div>`;
+}
+$('view-home').addEventListener('click', e => { const b = e.target.closest('[data-home]'); if (b) showTab(b.dataset.home); });
 
 // Purchasing board
 let fRange = 'today', fStatus = 'new', delArmed = null;
@@ -691,13 +732,93 @@ function matrix(list){
   }));
   return Object.values(m).sort((a, b) => a.br.localeCompare(b.br, 'ar') || b.tot - a.tot);
 }
+// ---------- Manager console: a home screen of sections (Odoo-style), each opening its own page ----------
+let admMod = 'home', admStock = null, admStockQ = '', admStockMin = '', admLists = null;
+const ADM_APPS = [
+  ['orders', '🛒', 'المشتريات', 'طلبات النواقص من الفروع'],
+  ['att', '🕘', 'الحضور والإجازات', 'حضور اليوم والشهر وطلبات الإجازة'],
+  ['sales', '📈', 'المبيعات', 'مبيعات كل الفروع بالشهر'],
+  ['stock', '📦', 'المخزون', 'الكميات وحد «غير متوفر»'],
+  ['products', '🏷️', 'الأصناف والصور', 'إضافة وتعديل الأصناف وصورها'],
+  ['branches', '🏬', 'الفروع', 'الفروع وقوائم أصنافها'],
+  ['ceo', '📊', 'ملخص المدير', 'صفحة المدير التنفيذي', 'ceo.html'],
+  ['hours', '⏱️', 'ملف ساعات الدوام', 'ملف Google للموارد البشرية', 'https://docs.google.com/spreadsheets/d/1OhJShpcG69p5H3BJ9194atBmM_lya01ve-B-B0QDIFU/edit']
+];
+const admTitle = m => (ADM_APPS.find(a => a[0] === m) || [])[2] || '';
+const admBar = m => `<div class="admbar"><button data-adm="home">☰ الرئيسية</button>${m && m !== 'home' ? `<span aria-hidden="true">‹</span><b>${admTitle(m)}</b>` : ''}</div>`;
+function admGo(m){
+  admMod = m;
+  if (m === 'products') return showTab('settings');
+  if (curTab !== 'board') return showTab('board');
+  renderBoard(); scrollTo(0, 0);
+  if (m === 'att' || m === 'home') loadAttReport();
+  if (m === 'sales' && !aRep) loadAdminSales();
+  if (m === 'stock') loadAdmStock();
+  if (m === 'branches' && !admLists) call('adminLists', { admin: true, pin: adminPin }).then(r => { if (!r.error){ admLists = r.lists; renderBoard(); } }).catch(() => {});
+}
+document.addEventListener('click', e => { const a = e.target.closest('[data-adm]'); if (a){ e.preventDefault(); admGo(a.dataset.adm); } });
+async function loadAdmStock(){
+  const r = await call('adminStockList', { admin: true, pin: adminPin }).catch(() => null);
+  if (r && !r.error){ admStock = r; admStockMin = String(r.min); if (curTab === 'board' && admMod === 'stock') renderBoard(); }
+}
+function admHomeHTML(){
+  const newOrders = orders.filter(o => o.status === 'new').length, pend = (attLeaves || []).filter(l => l.status === 'بانتظار الموافقة').length;
+  const badge = { orders: newOrders ? `${newOrders} جديد` : '', att: pend ? `${pend} إجازة تنتظر` : '' };
+  return `<div class="apps">${ADM_APPS.map(([k, ic, t, d, href]) => {
+    const inner = `<span class="ic">${ic}</span><b>${t}</b><small>${d}</small>${badge[k] ? `<span class="bdg">${badge[k]}</span>` : ''}`;
+    return href ? `<a class="app" href="${href}" target="_blank" rel="noopener">${inner}</a>` : `<button class="app" data-adm="${k}">${inner}</button>`;
+  }).join('')}${sheetUrl ? `<a class="app" href="${esc(sheetUrl)}" target="_blank" rel="noopener"><span class="ic">🗂️</span><b>الشيت الرئيسي</b><small>كل البيانات في Google Sheet</small></a>` : ''}</div>`;
+}
+function admStockHTML(){
+  if (!admStock) return '<div class="notice">جاري تحميل المخزون…</div>';
+  const min = +admStock.min, q = norm(admStockQ);
+  const list = admStock.items.filter(i => !q || norm(i.n + ' ' + i.br + ' ' + i.b).includes(q)).sort((a, b) => a.q - b.q);
+  const out = admStock.items.filter(i => i.q <= min).length;
+  return `<div class="scard"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
+      <label class="field" style="flex:0 0 220px"><span class="label">«غير متوفر» إذا المخزون أقل من أو يساوي</span><input id="stkMin" inputmode="numeric" value="${esc(admStockMin)}"></label>
+      <button class="btn sm" id="stkMinSave">حفظ</button>
+      <span class="hint">${admStock.items.length} صنف · <b style="color:var(--danger)">${out} غير متوفر</b>${admStock.updated ? ` · آخر تحديث ${fmtTime(admStock.updated)}` : ''}</span></div>
+    <label class="search"><input id="stkQ" type="search" placeholder="ابحث بالاسم أو البراند أو الباركود" value="${esc(admStockQ)}" autocomplete="off"></label></div>
+    <div class="tbl"><table class="stbl"><thead><tr><th>الصنف</th><th>البراند</th><th>الباركود</th><th>الكمية</th><th>الحالة</th></tr></thead><tbody>${
+      list.map(i => `<tr><td>${esc(i.n)}</td><td>${esc(i.br)}</td><td style="direction:ltr;text-align:right;font-size:12px">${esc(i.b)}</td><td><b>${i.q}</b></td><td>${i.q <= min ? '<span class="stchip bad">غير متوفر</span>' : '<span class="stchip ok">متوفر</span>'}</td></tr>`).join('')}</tbody></table></div>`;
+}
+function admBranchesHTML(){
+  if (!admLists) return '<div class="notice">جاري تحميل الفروع…</div>';
+  const tabOf = {}; admLists.forEach(l => (l.branches || []).forEach(b => tabOf[b] = l));
+  return `<div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>قائمة الأصناف</th><th>فروع على نفس القائمة</th><th>نوع الفرع</th></tr></thead><tbody>${
+    BRANCHES.map(b => { const l = tabOf[b]; return `<tr><td><b>${esc(b)}</b></td><td>${l ? esc(l.tab) : 'الأصناف الرئيسية'}</td><td>${l ? l.branches.length : ''}</td><td>${SALES_ONLY.has(b) ? 'مبيعات فقط' : 'نواقص + مبيعات'}</td></tr>`; }).join('')}</tbody></table></div>
+    <div class="hint" style="margin-top:8px">الرموز ومواقع الفروع تتعدل من الشيت: ورقة «الإعدادات» و«إعدادات الحضور».</div>`;
+}
 function renderBoard(){
   const v = $('view-board');
+  if (!adminPin) return renderOrders();
+  if (admMod === 'orders') return renderOrders();
+  const body = admMod === 'att' ? attBoardHTML() : admMod === 'sales' ? (aRep ? adminSalesHTML() : '<div class="notice">جاري تحميل المبيعات…</div>')
+    : admMod === 'stock' ? admStockHTML() : admMod === 'branches' ? admBranchesHTML() : admHomeHTML();
+  v.innerHTML = admBar(admMod) + body;
+}
+$('view-board').addEventListener('click', async e => {
+  if (e.target.id === 'aXl' && aRep) salesXlsx(aRep);
+  if (e.target.id === 'stkMinSave'){
+    const n = Math.floor(+$('stkMin').value);
+    if (!(n >= 0)) return toast('اكتب رقم صحيح');
+    const r = await call('adminSetStockMin', { admin: true, pin: adminPin, min: n }).catch(() => null);
+    if (r && !r.error){ toast(`تم: أقل من أو يساوي ${n} = غير متوفر ✓`); admStock.min = n; admStockMin = String(n); renderBoard(); } else toast('تعذر الحفظ');
+  }
+});
+$('view-board').addEventListener('change', e => { if (e.target.id === 'aMonth'){ aMonth = e.target.value; aRep = null; renderBoard(); loadAdminSales(); } });
+$('view-board').addEventListener('input', e => {
+  if (e.target.id === 'stkQ'){ admStockQ = e.target.value; const pos = e.target.selectionStart; renderBoard(); const i = $('stkQ'); i.focus(); i.setSelectionRange(pos, pos); }
+  if (e.target.id === 'stkMin') admStockMin = e.target.value;
+});
+
+function renderOrders(){
+  const v = $('view-board');
   if (!adminPin){
-    v.innerHTML = `<div class="notice"><b>لوحة المشتريات خاصة بالمسؤول.</b><br><button class="btn" id="adminLogin" style="margin-top:10px">إدخال رمز اللوحة</button></div>`;
+    v.innerHTML = `<div class="notice"><b>لوحة المدير خاصة بالمسؤول.</b><br><button class="btn" id="adminLogin" style="margin-top:10px">إدخال رمز اللوحة</button></div>`;
     return;
   }
-  if (!ordersReady){ v.innerHTML = `<div class="notice">جاري تحميل الطلبات…</div>`; return; }
+  if (!ordersReady){ v.innerHTML = admBar('orders') + `<div class="notice">جاري تحميل الطلبات…</div>`; return; }
   const list = boardOrders(), mx = matrix(list);
   const seg = (name, cur, opts) => `<div class="seg" data-seg="${name}">${opts.map(([k, l]) => `<button data-v="${k}" aria-pressed="${k === cur}">${l}</button>`).join('')}</div>`;
   const tiles = BRANCHES.map(b => {
@@ -717,9 +838,8 @@ function renderBoard(){
       <div class="meta">${o.count} صنف · ${o.qty} قطعة${(() => { const v = (o.items || []).reduce((s, i) => s + (priceOf(o.branch, i.b) || 0) * (+i.q || 0), 0); return v ? ` · <b style="color:var(--ink)">القيمة ${money(v)}</b>` : ''; })()}</div>
       <div class="acts"><button class="btn sm ${o.status === 'done' ? 'ghost' : ''}" data-act="toggle">${o.status === 'done' ? 'إرجاع إلى جديد' : 'تم الشراء'}</button><button class="btn sm ghost" data-act="xlsx">Excel</button><button class="btn sm danger" data-act="del">${delArmed === o.id ? 'تأكيد الحذف' : 'حذف'}</button></div>
     </article>`).join('');
-  v.innerHTML = `
+  v.innerHTML = admBar('orders') + `
     <div class="filters">${seg('range', fRange, [['today','اليوم'],['week','آخر 7 أيام'],['all','الكل']])}${seg('status', fStatus, [['new','جديد'],['done','تم الشراء'],['all','الكل']])}</div>
-    ${attBoardHTML()}
     <div class="tiles">${tiles}</div>
     <div class="section-h"><div><h2>جدول النواقص حسب الفرع</h2>${stockUpdated ? `<span class="stk-note">المخزون محدّث: ${fmtTime(stockUpdated)}</span>` : ''}</div>${sheetUrl ? `<a class="btn sm ghost" href="${esc(sheetUrl)}" target="_blank" rel="noopener">فتح الطلبات في Google Sheet</a>` : ''}</div>
     ${table}
@@ -961,6 +1081,7 @@ async function loadAdminSales(){
   const r = await call('salesReport', { admin: true, pin: adminPin, month: aMonth }).catch(() => null);
   if (!r || r.error){ if (r && r.status === 401){ adminPin = ''; ls.set('adminPin', ''); } toast('تعذر تحميل تقرير المبيعات'); return; }
   aRep = r; renderSales();
+  if (curTab === 'board' && admMod === 'sales') renderBoard();
 }
 $('view-sales').addEventListener('click', e => {
   if (e.target.id === 'sAdmin') loadAdminSales();
@@ -1009,7 +1130,7 @@ function renderSettings(){
   const q = norm(stQ);
   const list = stProducts.filter(p => !q || norm(p.n + ' ' + p.br + ' ' + p.b).includes(q));
   const noPic = stProducts.filter(p => !p.img).length;
-  $('view-settings').innerHTML = `
+  $('view-settings').innerHTML = (boardView ? admBar('products') : '') + `
   <div class="scard">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <h3 style="font-size:16px">الأصناف والصور</h3>
@@ -1379,7 +1500,8 @@ if (!(matchMedia('(display-mode: standalone)').matches || navigator.standalone) 
 // ---------- Sign-in screen and who sees which tab ----------
 // Promoters sign in on a full-screen card; the purchasing board tab shows only to the board (its PIN or ?view=board).
 const boardView = new URLSearchParams(location.search).get('view') === 'board' || location.hash === '#board';
-function syncAdminTabs(){ $('tab-board').hidden = !(adminPin || boardView); }
+// The manager page (?view=board) shows only the manager console; promoters never see its tab.
+function syncAdminTabs(){ $('tab-board').hidden = true; document.querySelector('.tabs').hidden = boardView; }
 function showGate(){
   if (!$('gateLogo').firstChild){ const img = document.querySelector('header .logo img'); if (img) $('gateLogo').appendChild(img.cloneNode()); }
   $('gatePin').value = ''; $('gateErr').textContent = ''; $('gate').hidden = false; setTimeout(() => $('gatePin').focus(), 50);
@@ -1391,7 +1513,7 @@ $('gateForm').addEventListener('submit', async e => {
   $('gateOk').disabled = true; $('gateErr').textContent = '';
   try {
     const r = await api('login', { pin });
-    ls.set('pin:' + r.branch, pin); $('gate').hidden = true; openBranch(r.branch);
+    ls.set('pin:' + r.branch, pin); $('gate').hidden = true; openBranch(r.branch); showTab('home');
   } catch (err) {
     $('gateErr').textContent = err.status === 429 ? 'محاولات كثيرة. انتظري ربع ساعة ثم حاولي مرة أخرى.' : err.status === 401 ? 'الرمز غير صحيح.' : 'تعذر الاتصال. تأكدي من الإنترنت.';
   } finally { $('gateOk').disabled = false; }
@@ -1403,7 +1525,7 @@ if (boardView) showTab('board');
 call('getBranches', {}).then(list => {
     BRANCHES = list; loadCarts();
     const saved = ls.get('branch');
-    if (BRANCHES.includes(saved) && branchPin(saved)) openBranch(saved);
+    if (BRANCHES.includes(saved) && branchPin(saved)){ openBranch(saved); if (!boardView) showTab('home'); }
     else { branch = ''; renderBranches(); renderBasket(); renderGrid(); if ($('view-board').hidden) showGate(); }
     if (!$('view-board').hidden) renderBoard();
   }).catch(() => toast('تعذر تحميل الفروع. حدّثي الصفحة.'));
