@@ -267,6 +267,8 @@ td.tot{font-weight:700;color:var(--accent)}
 .app b{font-size:15px}
 .app small{font-size:12px;color:var(--muted);line-height:1.4}
 .app .bdg{position:absolute;top:8px;left:8px;background:var(--jasmine);color:var(--jasmine-ink);font-size:11.5px;font-weight:700;border-radius:999px;padding:2px 8px}
+.locs{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.locs .loc input{width:100%;border:1.5px solid var(--line);background:var(--bg);border-radius:10px;padding:9px 10px}
 .admbar{display:flex;align-items:center;gap:8px;margin-bottom:14px;font-size:15px}
 .admbar button{border:1.5px solid var(--line);background:var(--surface);border-radius:10px;padding:6px 12px;font-weight:700}
 @media (max-width:380px){.apps{grid-template-columns:1fr 1fr;gap:8px}.app{min-height:118px}}
@@ -739,6 +741,7 @@ const ADM_APPS = [
   ['stock', '📦', 'المخزون', 'الكميات وحد «غير متوفر»'],
   ['products', '🏷️', 'الأصناف والصور', 'إضافة وتعديل الأصناف وصورها'],
   ['branches', '🏬', 'الفروع', 'الفروع وقوائم أصنافها'],
+  ['locs', '📍', 'مواقع العمل', 'موقع كل فرع والنطاق المسموح للحضور'],
   ['ceo', '📊', 'ملخص المدير', 'صفحة المدير التنفيذي', 'ceo.html'],
   ['hours', '⏱️', 'ملف ساعات الدوام', 'ملف Google للموارد البشرية', 'https://docs.google.com/spreadsheets/d/1OhJShpcG69p5H3BJ9194atBmM_lya01ve-B-B0QDIFU/edit'],
   ['mk', '🏪', 'مخازن العناية', 'مبيعات وحضور فروع المخازن', '/makhazen-sales/']
@@ -753,6 +756,7 @@ function admGo(m){
   if (m === 'att' || m === 'home') loadAttReport();
   if (m === 'sales' && !aRep) loadAdminSales();
   if (m === 'stock') loadAdmStock();
+  if (m === 'locs') loadAdmLocs();
   if (m === 'branches' && !admLists) call('adminLists', { admin: true, pin: adminPin }).then(r => { if (!r.error){ admLists = r.lists; renderBoard(); } }).catch(() => {});
 }
 document.addEventListener('click', e => { const a = e.target.closest('[data-adm]'); if (a){ e.preventDefault(); admGo(a.dataset.adm); } });
@@ -788,12 +792,57 @@ function admBranchesHTML(){
     BRANCHES.map(b => { const l = tabOf[b]; return `<tr><td><b>${esc(b)}</b></td><td>${l ? esc(l.tab) : 'الأصناف الرئيسية'}</td><td>${l ? l.branches.length : ''}</td><td>${SALES_ONLY.has(b) ? 'مبيعات فقط' : 'نواقص + مبيعات'}</td></tr>`; }).join('')}</tbody></table></div>
     <div class="hint" style="margin-top:8px">الرموز ومواقع الفروع تتعدل من الشيت: ورقة «الإعدادات» و«إعدادات الحضور».</div>`;
 }
+// Work locations: one per branch. A Google Maps link, or «موقعي الحالي» while standing in the branch.
+let admLocs = null, locBusy = '';
+async function loadAdmLocs(){
+  const r = await call('adminLocations', { admin: true, pin: adminPin }).catch(() => null);
+  if (r && !r.error){ admLocs = r.locations; if (curTab === 'board' && admMod === 'locs') renderBoard(); }
+}
+function admLocsHTML(){
+  if (!admLocs) return '<div class="notice">جاري تحميل مواقع العمل…</div>';
+  const set = admLocs.filter(l => l.lat != null).length;
+  return `<div class="hint" style="margin-bottom:10px">${set} من ${admLocs.length} فرع محدد موقعه. الصق رابط الموقع من Google Maps (من «مشاركة»)، أو إذا أنت في الفرع اضغط «موقعي الحالي». البنت تنحسب «في الفرع» إذا كانت داخل النطاق.</div>
+  <div class="locs">${admLocs.map((l, i) => `<div class="scard loc" data-i="${i}">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><b style="font-size:15px">${esc(l.branch)}</b>
+      ${l.lat != null ? `<a class="stchip ok" href="https://maps.google.com/?q=${l.lat},${l.lng}" target="_blank" rel="noopener">📍 محدد · فتح الخريطة</a>` : '<span class="stchip bad">غير محدد</span>'}</div>
+    <label class="field"><span class="label">رابط الموقع (Google Maps) أو الإحداثيات</span><input class="locLink" value="${esc(l.link || '')}" placeholder="https://maps.app.goo.gl/…" dir="ltr"></label>
+    <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap">
+      <label class="field" style="flex:0 0 130px"><span class="label">النطاق (متر)</span><input class="locR" inputmode="numeric" value="${l.radius || 150}"></label>
+      <button class="btn sm" data-locsave="${i}"${locBusy ? ' disabled' : ''}>${locBusy === 'save' + i ? 'جاري الحفظ…' : 'حفظ'}</button>
+      <button class="btn sm ghost" data-locgps="${i}"${locBusy ? ' disabled' : ''}>${locBusy === 'gps' + i ? 'جاري تحديد موقعك…' : '📍 موقعي الحالي'}</button>
+    </div></div>`).join('')}</div>`;
+}
+// Read what was typed before re-rendering the busy state, or it would be lost.
+const locForm = i => { const c = document.querySelector(`.loc[data-i="${i}"]`); return { link: c.querySelector('.locLink').value.trim(), radius: +c.querySelector('.locR').value || 150 }; };
+async function saveLoc(i, form, extra){
+  const l = admLocs[i];
+  const body = Object.assign({ admin: true, pin: adminPin, branch: l.branch }, form, extra || {});
+  if (!body.link && body.lat == null){ toast('الصق رابط الموقع أول'); return; }
+  const r = await call('adminSetLocation', body).catch(() => null);
+  if (r && !r.error){ Object.assign(l, { lat: r.lat, lng: r.lng, radius: r.radius, link: r.link }); toast(`تم حفظ موقع ${l.branch} ✓`); }
+  else toast(r && r.error === 'bad_link' ? 'ما قدرت أقرأ الموقع من الرابط. افتح الموقع في Google Maps وانسخ الرابط من «مشاركة».' : 'تعذر الحفظ');
+}
+$('view-board').addEventListener('click', async e => {
+  const s = e.target.closest('[data-locsave]'), g = e.target.closest('[data-locgps]');
+  if (!s && !g) return;
+  const i = +(s || g).dataset[s ? 'locsave' : 'locgps'], form = locForm(i);
+  if (s){ locBusy = 'save' + i; renderBoard(); await saveLoc(i, form); locBusy = ''; renderBoard(); return; }
+  locBusy = 'gps' + i; renderBoard();
+  try {
+    const pos = await getPosition();
+    const { latitude: lat, longitude: lng } = pos.coords;
+    if (pos.coords.accuracy > 100) toast(`دقة الموقع ضعيفة (±${Math.round(pos.coords.accuracy)} م)، قرّب من الباب`);
+    await saveLoc(i, form, { lat, lng, link: '' });
+  } catch (err) { toast(err && err.code === 1 ? 'اسمح للمتصفح باستخدام الموقع' : 'ما قدرت أحدد موقعك'); }
+  locBusy = ''; renderBoard();
+});
+
 function renderBoard(){
   const v = $('view-board');
   if (!adminPin) return renderOrders();
   if (admMod === 'orders') return renderOrders();
   const body = admMod === 'att' ? attBoardHTML() : admMod === 'sales' ? (aRep ? adminSalesHTML() : '<div class="notice">جاري تحميل المبيعات…</div>')
-    : admMod === 'stock' ? admStockHTML() : admMod === 'branches' ? admBranchesHTML() : admHomeHTML();
+    : admMod === 'stock' ? admStockHTML() : admMod === 'branches' ? admBranchesHTML() : admMod === 'locs' ? admLocsHTML() : admHomeHTML();
   v.innerHTML = admBar(admMod) + body;
 }
 $('view-board').addEventListener('click', async e => {
