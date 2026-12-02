@@ -765,7 +765,7 @@ const ADM_APPS = [
   ['sales', '📈', 'المبيعات', 'مبيعات كل الفروع بالشهر'],
   ['stock', '📦', 'المخزون', 'الكميات وحد «غير متوفر»'],
   ['products', '🏷️', 'الأصناف والصور', 'إضافة وتعديل الأصناف وصورها'],
-  ['branches', '🏬', 'الفروع', 'الفروع وقوائم أصنافها'],
+  ['branches', '🏬', 'الفروع والرموز', 'إضافة فرع، تغيير الرموز والقوائم'],
   ['locs', '📍', 'مواقع العمل', 'موقع كل فرع والنطاق المسموح للحضور'],
   ['ceo', '📊', 'ملخص المدير', 'صفحة المدير التنفيذي', 'ceo.html'],
   ['hours', '⏱️', 'ملف ساعات الدوام', 'ملف Google للموارد البشرية', 'https://docs.google.com/spreadsheets/d/1OhJShpcG69p5H3BJ9194atBmM_lya01ve-B-B0QDIFU/edit'],
@@ -790,7 +790,7 @@ function admGo(m){
   if (m === 'sales' && !aRep) loadAdminSales();
   if (m === 'stock') loadAdmStock();
   if (m === 'locs') loadAdmLocs();
-  if (m === 'branches' && !admLists) call('adminLists', { admin: true, pin: adminPin }).then(r => { if (!r.error){ admLists = r.lists; renderBoard(); } }).catch(() => {});
+  if (m === 'branches'){ brEdit = null; if (!admBr) loadAdmBranches(); }
 }
 document.addEventListener('click', e => { const a = e.target.closest('[data-adm]'); if (a){ e.preventDefault(); admGo(a.dataset.adm); } });
 async function loadAdmStock(){
@@ -814,18 +814,119 @@ function admStockHTML(){
   return `<div class="scard"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:end">
       <label class="field" style="flex:0 0 220px"><span class="label">«غير متوفر» إذا المخزون أقل من أو يساوي</span><input id="stkMin" inputmode="numeric" value="${esc(admStockMin)}"></label>
       <button class="btn sm" id="stkMinSave">حفظ</button>
-      <span class="hint">${admStock.items.length} صنف · <b style="color:var(--danger)">${out} غير متوفر</b>${admStock.updated ? ` · آخر تحديث ${fmtTime(admStock.updated)}` : ''}</span></div>
+      <span class="hint">${admStock.items.length} صنف · <b style="color:var(--danger)">${out} غير متوفر</b>${admStock.updated ? ` · آخر تحديث ${fmtTime(admStock.updated)}` : ''}</span>
+      <label class="btn sm ghost" style="cursor:pointer;margin-inline-start:auto">📥 تحديث المخزون من Excel<input type="file" id="stkFile" accept=".xlsx,.xls,.csv" hidden></label></div>
+    <div class="hint" style="margin-top:6px">ملف Excel فيه عمود «الباركود» وعمود «الكمية» (واسم الصنف والبراند إذا فيه).</div>
     <label class="search"><input id="stkQ" type="search" placeholder="ابحث بالاسم أو البراند أو الباركود" value="${esc(admStockQ)}" autocomplete="off"></label></div>
     <div class="tbl"><table class="stbl"><thead><tr><th>الصنف</th><th>البراند</th><th>الباركود</th><th>الكمية</th><th>الحالة</th></tr></thead><tbody>${
       list.map(i => `<tr><td>${esc(i.n)}</td><td>${esc(i.br)}</td><td style="direction:ltr;text-align:right;font-size:12px">${esc(i.b)}</td><td><b>${i.q}</b></td><td>${i.q <= min ? '<span class="stchip bad">غير متوفر</span>' : '<span class="stchip ok">متوفر</span>'}</td></tr>`).join('')}</tbody></table></div>`;
 }
-function admBranchesHTML(){
-  if (!admLists) return '<div class="notice">جاري تحميل الفروع…</div>';
-  const tabOf = {}; admLists.forEach(l => (l.branches || []).forEach(b => tabOf[b] = l));
-  return `<div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>قائمة الأصناف</th><th>فروع على نفس القائمة</th><th>نوع الفرع</th></tr></thead><tbody>${
-    BRANCHES.map(b => { const l = tabOf[b]; return `<tr><td><b>${esc(b)}</b></td><td>${l ? esc(l.tab) : 'الأصناف الرئيسية'}</td><td>${l ? l.branches.length : ''}</td><td>${SALES_ONLY.has(b) ? 'مبيعات فقط' : 'نواقص + مبيعات'}</td></tr>`; }).join('')}</tbody></table></div>
-    <div class="hint" style="margin-top:8px">الرموز ومواقع الفروع تتعدل من الشيت: ورقة «الإعدادات» و«إعدادات الحضور».</div>`;
+// ---------- Excel import (items and stock): columns are found by their header, in Arabic or English ----------
+async function readXlsxRows(file){
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+  // the header is the first row that names a barcode column (files often start with a title row)
+  const hi = rows.findIndex(r => r.some(c => /باركود|barcode|bar code|الكود|^code$|sku/i.test(String(c).trim())));
+  if (hi < 0) throw new Error('no_barcode');
+  const head = rows[hi].map(c => String(c).trim());
+  return { head, rows: rows.slice(hi + 1).filter(r => r.some(c => String(c).trim() !== '')) };
 }
+const xCol = (head, re) => head.findIndex(h => re.test(h));
+// Long barcodes come as numbers: write them in full, never as 6.28E+12.
+const xText = v => typeof v === 'number' ? (Number.isInteger(v) ? v.toFixed(0) : String(v)) : String(v ?? '').trim();
+const xNum = v => { const n = parseFloat(String(v).replace(/[^\d.\-]/g, '')); return isFinite(n) ? n : NaN; };
+const XL_ERR = e => e && e.message === 'no_barcode' ? 'ما لقيت عمود «الباركود» في الملف' : 'ما قدرت أقرأ الملف';
+
+async function importStock(file){
+  let x; try { x = await readXlsxRows(file); } catch (e) { return toast(XL_ERR(e)); }
+  const cb = xCol(x.head, /باركود|barcode|bar code|الكود|^code$|sku/i), cq = xCol(x.head, /كمية|الكمية|qty|quantity|المخزون|رصيد|stock|on hand/i);
+  const cn = xCol(x.head, /اسم|الصنف|name|description|product/i), cr = xCol(x.head, /براند|ماركة|brand/i);
+  if (cq < 0) return toast('ما لقيت عمود «الكمية» في الملف');
+  const items = x.rows.map(r => ({ b: xText(r[cb]), n: cn >= 0 ? xText(r[cn]) : '', br: cr >= 0 ? xText(r[cr]) : '', q: Math.max(0, Math.floor(xNum(r[cq]) || 0)) })).filter(i => i.b);
+  if (!items.length) return toast('الملف فاضي');
+  if (!confirm(`تحديث المخزون بـ ${items.length} صنف من «${file.name}»؟\nالكميات القديمة تنحذف وتنحط كميات الملف.`)) return;
+  toast('جاري تحديث المخزون…');
+  const r = await call('adminSetStock', { admin: true, pin: adminPin, items }).catch(() => null);
+  if (r && !r.error){ toast(`تم تحديث المخزون: ${items.length} صنف ✓`); admStock = null; renderBoard(); loadAdmStock(); }
+  else toast('تعذر تحديث المخزون');
+}
+async function importList(file){
+  let x; try { x = await readXlsxRows(file); } catch (e) { return toast(XL_ERR(e)); }
+  const cb = xCol(x.head, /باركود|barcode|bar code|الكود|^code$|sku/i), cn = xCol(x.head, /اسم|الصنف|name|description|product/i);
+  const cr = xCol(x.head, /براند|ماركة|brand/i), cp = xCol(x.head, /سعر|السعر|price/i), ci = xCol(x.head, /صورة|الصورة|image|img|photo/i);
+  if (cn < 0) return toast('ما لقيت عمود «اسم الصنف» في الملف');
+  // keep today's pictures and prices for items the file has no picture/price for
+  const old = {}; stProducts.forEach(p => old[p.b] = p);
+  const l = stLists.find(z => z.tab === stList) || {};
+  let prices = {};
+  try { const pr = await adminCall('adminPrices', {}); const br = (l.branches || [])[0]; prices = (br && pr.prices[br]) || {}; } catch (e) {}
+  const seen = new Set(), items = [];
+  x.rows.forEach(r => {
+    const b = xText(r[cb]), n = xText(r[cn]); if (!b || !n || seen.has(b)) return; seen.add(b);
+    const img = ci >= 0 ? xText(r[ci]) : '', p = cp >= 0 ? xNum(r[cp]) : NaN;
+    items.push({ b, n, br: cr >= 0 ? xText(r[cr]) : (old[b] ? old[b].br : ''), img: /^(https?:|data:image)/.test(img) ? img : (old[b] ? old[b].img || '' : ''), price: p > 0 ? p : (prices[b] || '') });
+  });
+  if (!items.length) return toast('الملف فاضي');
+  const gone = stProducts.filter(p => !seen.has(p.b)).length;
+  if (!confirm(`تحديث «${stList}» من «${file.name}»؟\n${items.length} صنف في الملف${gone ? `، و${gone} صنف موجود الحين مو في الملف بينشال من القائمة` : ''}.\nالصور والأسعار القديمة تبقى للأصناف اللي ما لها صورة أو سعر في الملف.`)) return;
+  toast('جاري تحديث القائمة…');
+  try { await adminCall('adminSetListItems', { tab: stList, items }); toast(`تم تحديث القائمة: ${items.length} صنف ✓`); PRICES = null; await loadStProducts(); }
+  catch (e) { toast('تعذر تحديث القائمة'); }
+}
+$('view-board').addEventListener('change', e => { if (e.target.id === 'stkFile' && e.target.files[0]){ importStock(e.target.files[0]); e.target.value = ''; } });
+
+// Branches: change a branch's PIN, product list or type, or add a new branch.
+let admBr = null, brEdit = null, brBusy = false;   // brEdit: index in admBr.branches, or 'new'
+async function loadAdmBranches(){
+  const r = await call('adminBranchInfo', { admin: true, pin: adminPin }).catch(() => null);
+  if (r && !r.error){ admBr = r; if (curTab === 'board' && admMod === 'branches') renderBoard(); }
+}
+function brFormHTML(b, isNew){
+  const tabs = admBr.tabs, cur = b.tab || 'الأصناف';
+  return `<div class="scard brform">
+    <h3 style="font-size:16px;margin-bottom:8px">${isNew ? 'فرع جديد' : 'تعديل ' + esc(b.name)}</h3>
+    ${isNew ? `<label class="field"><span class="label">اسم الفرع</span><input id="brName" maxlength="60" placeholder="مثال: صالة العناية - الملقا"></label>` : ''}
+    <label class="field"><span class="label">رمز الدخول (4 إلى 8 أرقام، ما يتكرر)</span><input id="brPin" inputmode="numeric" maxlength="8" value="${esc(b.pin || '')}" dir="ltr"></label>
+    <label class="field"><span class="label">قائمة الأصناف</span><select id="brTab" class="brandsel">${tabs.map(t => `<option value="${esc(t)}"${t === cur ? ' selected' : ''}>${t === 'الأصناف' ? 'الأصناف الرئيسية' : esc(t)}</option>`).join('')}<option value="__new">+ قائمة جديدة…</option></select></label>
+    <label class="field" id="brNewTabW" hidden><span class="label">اسم القائمة الجديدة</span><input id="brNewTab" maxlength="80" placeholder="أصناف …"></label>
+    <label style="display:flex;gap:8px;align-items:center;margin:6px 0 12px"><input type="checkbox" id="brSales"${b.salesOnly ? ' checked' : ''}> مبيعات فقط (بدون طلب نواقص)</label>
+    <div style="display:flex;gap:8px"><button class="btn sm" id="brSave"${brBusy ? ' disabled' : ''}>${brBusy ? 'جاري الحفظ…' : 'حفظ'}</button><button class="btn sm ghost" id="brCancel">إلغاء</button></div>
+    ${isNew ? '<div class="hint" style="margin-top:8px">بعد الإضافة: حدد موقعه من «مواقع العمل»، وإذا قائمته جديدة عبّها من «الأصناف والصور» ← تحديث من Excel.</div>' : '<div class="hint" style="margin-top:8px">تغيير الرمز يطلّع البنت من الفرع، وتدخل بالرمز الجديد.</div>'}
+  </div>`;
+}
+function admBranchesHTML(){
+  if (!admBr) return '<div class="notice">جاري تحميل الفروع…</div>';
+  const shared = {}; admBr.branches.forEach(b => { const t = b.tab || 'الأصناف'; shared[t] = (shared[t] || 0) + 1; });
+  return `${brEdit === 'new' ? brFormHTML({ pin: '', tab: '', salesOnly: false }, true) : `<div style="margin-bottom:12px"><button class="btn sm" id="brAdd">+ فرع جديد</button></div>`}
+    <div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>الرمز</th><th>قائمة الأصناف</th><th>النوع</th><th></th></tr></thead><tbody>${
+    admBr.branches.map((b, i) => brEdit === i ? `<tr><td colspan="5">${brFormHTML(b, false)}</td></tr>` : `<tr><td><b>${esc(b.name)}</b></td><td style="direction:ltr;text-align:right">${esc(b.pin)}</td><td>${b.tab ? esc(b.tab) : 'الأصناف الرئيسية'}${shared[b.tab || 'الأصناف'] > 1 ? ` <small class="hint">(${shared[b.tab || 'الأصناف']} فروع)</small>` : ''}</td><td>${b.salesOnly ? 'مبيعات فقط' : 'نواقص + مبيعات'}</td><td><button class="btn ghost sm" data-bredit="${i}">تعديل</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+const BR_ERR = { bad_pin_format: 'الرمز لازم يكون من 4 إلى 8 أرقام', pin_taken: 'هذا الرمز مستخدم لفرع ثاني', exists: 'فيه فرع بنفس الاسم', bad_name: 'اكتب اسم الفرع' };
+$('view-board').addEventListener('change', e => { if (e.target.id === 'brTab') $('brNewTabW').hidden = e.target.value !== '__new'; });
+$('view-board').addEventListener('click', async e => {
+  if (e.target.id === 'brAdd'){ brEdit = 'new'; renderBoard(); return; }
+  if (e.target.id === 'brCancel'){ brEdit = null; renderBoard(); return; }
+  const ed = e.target.closest('[data-bredit]');
+  if (ed){ brEdit = +ed.dataset.bredit; renderBoard(); return; }
+  if (e.target.id !== 'brSave') return;
+  const isNew = brEdit === 'new', old = isNew ? null : admBr.branches[brEdit];
+  const name = isNew ? $('brName').value.trim() : old.name, pin = $('brPin').value.trim();
+  let tab = $('brTab').value; if (tab === '__new') tab = $('brNewTab').value.trim();
+  if (!name) return toast('اكتب اسم الفرع');
+  if (!/^\d{4,8}$/.test(pin)) return toast(BR_ERR.bad_pin_format);
+  if (!tab) return toast('اكتب اسم القائمة الجديدة');
+  const salesOnly = $('brSales').checked;
+  // keep the form as typed while saving (a re-render would reset it)
+  const btn = e.target; btn.disabled = true; btn.textContent = 'جاري الحفظ…';
+  const r = await call('adminSaveBranch', { admin: true, pin: adminPin, isNew, name, branchPin: pin, tab, salesOnly }).catch(() => null);
+  btn.disabled = false; btn.textContent = 'حفظ';
+  if (r && !r.error){
+    toast(isNew ? `تمت إضافة ${name} ✓` : `تم حفظ ${name} ✓`);
+    brEdit = null; admBr = null; renderBoard(); loadAdmBranches(); admLocs = null;
+    if (salesOnly) SALES_ONLY.add(name); else SALES_ONLY.delete(name);
+    if (isNew && !BRANCHES.includes(name)) BRANCHES.push(name);
+  } else toast((r && BR_ERR[r.error]) || 'تعذر الحفظ');
+});
 // Work locations: one per branch. A Google Maps link, or «موقعي الحالي» while standing in the branch.
 let admLocs = null, locBusy = '';
 async function loadAdmLocs(){
@@ -1216,8 +1317,9 @@ function renderSettings(){
   <div class="scard">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
       <h3 style="font-size:16px">الأصناف والصور</h3>
-      <button class="btn sm" id="stAdd">+ إضافة صنف</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">${stList === 'الأصناف' ? '' : `<label class="btn sm ghost" style="cursor:pointer">📥 تحديث من Excel<input type="file" id="stXl" accept=".xlsx,.xls,.csv" hidden></label>`}<button class="btn sm" id="stAdd">+ إضافة صنف</button></div>
     </div>
+    ${stList === 'الأصناف' ? '' : '<div class="hint">Excel: أعمدة «الباركود» و«اسم الصنف»، واختياري «البراند» و«السعر» و«الصورة» (رابط). الملف يصير هو القائمة.</div>'}
     <label class="field"><span class="label">القائمة</span><select id="stList" class="brandsel">${stLists.map(x => `<option value="${esc(x.tab)}"${x.tab === stList ? ' selected' : ''}>${x.tab === 'الأصناف' ? 'الأصناف الرئيسية (مصدر الصور لكل القوائم)' : esc(x.label)}${x.branches.length ? ' — ' + esc(x.branches.join('، ')) : ''}</option>`).join('')}</select></label>
     <div class="hint">${stProducts.length} صنف · ${noPic} بدون صورة${stList === 'الأصناف' ? '' : ' (الصنف بدون صورة هنا ياخذ صورته من الأصناف الرئيسية)'}</div>
     <label class="search"><input id="stQ" type="search" placeholder="ابحث باسم الصنف أو البراند أو الباركود" value="${esc(stQ)}" autocomplete="off"></label>
@@ -1228,6 +1330,7 @@ function renderSettings(){
   $('stList').onchange = async e => { stList = e.target.value; stQ = ''; $('view-settings').innerHTML = '<div class="notice">جاري التحميل…</div>'; await loadStProducts(); };
   $('stQ').oninput = e => { stQ = e.target.value; const pos = e.target.selectionStart; renderSettings(); const i = $('stQ'); i.focus(); i.setSelectionRange(pos, pos); };
   $('stAdd').onclick = () => openProduct(null);
+  if ($('stXl')) $('stXl').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importList(f); };
 }
 $('view-settings').addEventListener('click', e => {
   const b = e.target.closest('[data-edit]') || e.target.closest('.strow');
@@ -1631,6 +1734,12 @@ else if (!boardView && !adminPin && !branchPin(ls.get('branch') || '')){ let mk 
 syncAdminTabs();
 renderBranches(); renderGrid(); renderBasket();
 if (boardView) showTab('board');
+// Which branches are sales only now comes from the sheet (set in the manager's «الفروع»).
+call('branchMeta', {}).then(r => {
+  if (!r || !Array.isArray(r.salesOnly)) return;
+  SALES_ONLY.clear(); r.salesOnly.forEach(n => SALES_ONLY.add(n));
+  if (branch){ $('tab-order').hidden = SALES_ONLY.has(branch); if (SALES_ONLY.has(branch) && curTab === 'order') showTab('sales'); if (curTab === 'home') renderHome(); }
+}).catch(() => {});
 call('getBranches', {}).then(list => {
     BRANCHES = list; loadCarts();
     const saved = ls.get('branch');
