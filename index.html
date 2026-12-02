@@ -717,7 +717,7 @@ function renderHome(){
     ['att', '🕘', 'الحضور والإجازات', 'حضور وانصراف، وطلب إجازة'],
   ];
   v.innerHTML = `<div class="apps">${apps.map(([k, ic, t, d]) => `<button class="app" data-home="${k}" title="${d}">${appIcon(k)}<b>${t}</b></button>`).join('')}
-    <a class="app" href="guide.html" target="_blank" rel="noopener" title="شرح بالصور والفيديو">${appIcon('guide')}<b>طريقة الاستخدام</b></a></div>`;
+    <a class="app" href="guide.html" title="شرح بالصور والفيديو">${appIcon('guide')}<b>طريقة الاستخدام</b></a></div>`;
 }
 $('view-home').addEventListener('click', e => { const b = e.target.closest('[data-home]'); if (b) showTab(b.dataset.home); });
 
@@ -794,7 +794,8 @@ function admHomeHTML(){
   const badge = { orders: newOrders ? `${newOrders} جديد` : '', att: pend ? `${pend} إجازة تنتظر` : '' };
   return `<div class="apps">${ADM_APPS.map(([k, ic, t, d, href]) => {
     const inner = `${appIcon(k)}<b>${t}</b>${badge[k] ? `<span class="bdg" title="${badge[k]}">${badge[k].match(/\d+/)[0]}</span>` : ''}`;
-    return href ? `<a class="app" href="${href}" target="_blank" rel="noopener" title="${d}">${inner}</a>` : `<button class="app" data-adm="${k}" title="${d}">${inner}</button>`;
+    // Pages of this app open in place (inside the Play app); only outside sites (Google Sheets) open apart.
+    return href ? `<a class="app" href="${href}"${/^https?:/.test(href) ? ' target="_blank" rel="noopener"' : ''} title="${d}">${inner}</a>` : `<button class="app" data-adm="${k}" title="${d}">${inner}</button>`;
   }).join('')}${sheetUrl ? `<a class="app" href="${esc(sheetUrl)}" target="_blank" rel="noopener" title="كل البيانات في Google Sheet">${appIcon('sheet')}<b>الشيت الرئيسي</b></a>` : ''}</div>`;
 }
 function admStockHTML(){
