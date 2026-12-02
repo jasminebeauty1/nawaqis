@@ -755,6 +755,7 @@ const APP_ICONS = {
   guide: '<path d="M8 9c6-2 11-1 16 3v29c-5-4-10-5-16-3z" fill="#1FB5A2"/><path d="M40 9c-6-2-11-1-16 3v29c5-4 10-5 16-3z" fill="#292663"/>'
 };
 APP_ICONS.att2 = APP_ICONS.att;
+APP_ICONS.mkset = '<rect x="7" y="17" width="34" height="24" rx="3" fill="#1D6FB8"/><path d="M5 17l5-10h28l5 10z" fill="#3CA0E8"/><circle cx="24" cy="29" r="7" fill="#fff"/><circle cx="24" cy="29" r="3" fill="#1D6FB8"/>';
 const appIcon = k => `<span class="ic"><svg viewBox="0 0 48 48" width="52" height="52" aria-hidden="true">${APP_ICONS[k] || APP_ICONS.sheet}</svg></span>`;
 
 // ---------- Manager console: a home screen of sections (Odoo-style), each opening its own page ----------
@@ -769,7 +770,8 @@ const ADM_APPS = [
   ['locs', '📍', 'مواقع العمل', 'موقع كل فرع والنطاق المسموح للحضور'],
   ['ceo', '📊', 'ملخص المدير', 'صفحة المدير التنفيذي', 'ceo.html'],
   ['hours', '⏱️', 'ملف ساعات الدوام', 'ملف Google للموارد البشرية', 'https://docs.google.com/spreadsheets/d/1OhJShpcG69p5H3BJ9194atBmM_lya01ve-B-B0QDIFU/edit'],
-  ['mk', '🏪', 'مخازن العناية', 'مبيعات وحضور فروع المخازن']
+  ['mk', '🏪', 'مخازن العناية', 'مبيعات وحضور فروع المخازن'],
+  ['mkset', '⚙️', 'إعدادات مخازن', 'فروع مخازن، رموزها، وأصنافها من Excel']
 ];
 const admTitle = m => (ADM_APPS.find(a => a[0] === m) || [])[2] || '';
 const admBar = m => `<div class="admbar"><button data-adm="home">☰ الرئيسية</button>${m && m !== 'home' ? `<span aria-hidden="true">‹</span><b>${admTitle(m)}</b>` : ''}</div>`;
@@ -791,6 +793,7 @@ function admGo(m){
   if (m === 'stock') loadAdmStock();
   if (m === 'locs') loadAdmLocs();
   if (m === 'branches'){ brEdit = null; if (!admBr) loadAdmBranches(); }
+  if (m === 'mkset'){ mkEdit = null; loadMkSet(); }
 }
 document.addEventListener('click', e => { const a = e.target.closest('[data-adm]'); if (a){ e.preventDefault(); admGo(a.dataset.adm); } });
 async function loadAdmStock(){
@@ -874,6 +877,70 @@ async function importList(file){
   catch (e) { toast('تعذر تحديث القائمة'); }
 }
 $('view-board').addEventListener('change', e => { if (e.target.id === 'stkFile' && e.target.files[0]){ importStock(e.target.files[0]); e.target.value = ''; } });
+
+// ---------- مخازن العناية settings: its branches (PIN, promoter) and its item list from Excel ----------
+let mkSet = null, mkEdit = null;   // mkEdit: index in mkSet.branches, or 'new'
+async function loadMkSet(){
+  const r = await call('mkAdminInfo', { admin: true, pin: adminPin }).catch(() => null);
+  if (r && !r.error){ mkSet = r; if (curTab === 'board' && admMod === 'mkset') renderBoard(); }
+  else if (curTab === 'board' && admMod === 'mkset') $('view-board').innerHTML = admBar('mkset') + '<div class="notice">تعذر تحميل إعدادات مخازن. تأكد من الإنترنت.</div>';
+}
+function mkFormHTML(b, isNew){
+  return `<div class="scard brform">
+    <h3 style="font-size:16px;margin-bottom:8px">${isNew ? 'فرع مخازن جديد' : 'تعديل ' + esc(b.name)}</h3>
+    ${isNew ? '<label class="field"><span class="label">اسم الفرع</span><input id="mkName" maxlength="60" placeholder="مثال: الرياض - النخيل"></label>' : ''}
+    <label class="field"><span class="label">رمز الدخول (4 إلى 8 أرقام، ما يتكرر)</span><input id="mkPin" inputmode="numeric" maxlength="8" value="${esc(b.pin || '')}" dir="ltr"></label>
+    <label class="field"><span class="label">اسم البرموتر (يطلع في «هلا …»)</span><input id="mkWho" maxlength="40" value="${esc(b.promoter || '')}"></label>
+    <div style="display:flex;gap:8px"><button class="btn sm" id="mkSave">حفظ</button><button class="btn sm ghost" id="mkCancel">إلغاء</button></div>
+    ${isNew ? '<div class="hint" style="margin-top:8px">بعد الإضافة حدد موقعه من تطبيق مخازن ← الحضور.</div>' : ''}
+  </div>`;
+}
+function mkSetHTML(){
+  if (!mkSet) return '<div class="notice">جاري تحميل إعدادات مخازن…</div>';
+  return `<div class="scard"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h3 style="font-size:16px">أصناف مخازن <small class="hint">(${mkSet.items} صنف)</small></h3>
+      <label class="btn sm ghost" style="cursor:pointer">📥 تحديث الأصناف والأسعار من Excel<input type="file" id="mkXl" accept=".xlsx,.xls,.csv" hidden></label></div>
+    <div class="hint" style="margin-top:6px">أعمدة: «الباركود»، «الصنف»، «البراند»، «السعر قبل العرض»، «الخصم»، «السعر بعد العرض» (يكفي سعر واحد). العمولة تنحسب تلقائيًا. الملف يصير هو القائمة، والمبيعات القديمة تبقى بأسعارها.</div></div>
+    ${mkEdit === 'new' ? mkFormHTML({}, true) : '<div style="margin:12px 0"><button class="btn sm" id="mkAdd">+ فرع مخازن جديد</button></div>'}
+    <div class="tbl"><table class="stbl"><thead><tr><th>الفرع</th><th>الرمز</th><th>البرموتر</th><th>الموقع</th><th></th></tr></thead><tbody>${
+    mkSet.branches.map((b, i) => mkEdit === i ? `<tr><td colspan="5">${mkFormHTML(b, false)}</td></tr>` : `<tr><td><b>${esc(b.name)}</b></td><td style="direction:ltr;text-align:right">${esc(b.pin)}</td><td>${esc(b.promoter) || '—'}</td><td>${b.hasLoc ? '<span class="stchip ok">محدد</span>' : '<span class="stchip bad">غير محدد</span>'}</td><td><button class="btn ghost sm" data-mkedit="${i}">تعديل</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+async function importMkItems(file){
+  let x; try { x = await readXlsxRows(file); } catch (e) { return toast(XL_ERR(e)); }
+  const h = x.head, cb = xCol(h, /باركود|barcode|bar code|الكود|^code$|sku/i), cn = xCol(h, /الصنف|اسم|name|description|product/i), cr = xCol(h, /براند|ماركة|brand/i);
+  const cAfter = xCol(h, /بعد|after|offer|final|net/i), cDisc = xCol(h, /خصم|الخصم|discount|%/i);
+  const cBefore = h.findIndex((t, i) => i !== cAfter && /قبل|before|original|rsp|السعر|سعر|price/i.test(t));
+  if (cn < 0) return toast('ما لقيت عمود «الصنف» في الملف');
+  if (cAfter < 0 && cBefore < 0) return toast('ما لقيت عمود السعر في الملف');
+  const seen = new Set(), items = [];
+  x.rows.forEach(r => {
+    const b = xText(r[cb]), n = xText(r[cn]); if (!b || !n || seen.has(b)) return; seen.add(b);
+    items.push({ b, n, br: cr >= 0 ? xText(r[cr]) : '', rsp: cBefore >= 0 ? xNum(r[cBefore]) || 0 : 0, d: cDisc >= 0 ? xNum(r[cDisc]) || 0 : 0, p: cAfter >= 0 ? xNum(r[cAfter]) || 0 : 0 });
+  });
+  const ok = items.filter(i => i.p > 0 || i.rsp > 0);
+  if (!ok.length) return toast('الملف فاضي أو ما فيه أسعار');
+  if (!confirm(`تحديث أصناف مخازن من «${file.name}»؟\n${ok.length} صنف بالأسعار الجديدة (كانت ${mkSet.items}).${items.length - ok.length ? `\n${items.length - ok.length} صنف بدون سعر بينشال.` : ''}`)) return;
+  toast('جاري تحديث أصناف مخازن…');
+  const r = await call('mkSetItems', { admin: true, pin: adminPin, items: ok }).catch(() => null);
+  if (r && !r.error){ toast(`تم تحديث أصناف مخازن: ${r.items} صنف ✓`); loadMkSet(); } else toast('تعذر التحديث');
+}
+$('view-board').addEventListener('change', e => { if (e.target.id === 'mkXl' && e.target.files[0]){ const f = e.target.files[0]; e.target.value = ''; importMkItems(f); } });
+$('view-board').addEventListener('click', async e => {
+  if (e.target.id === 'mkAdd'){ mkEdit = 'new'; renderBoard(); return; }
+  if (e.target.id === 'mkCancel'){ mkEdit = null; renderBoard(); return; }
+  const ed = e.target.closest('[data-mkedit]');
+  if (ed){ mkEdit = +ed.dataset.mkedit; renderBoard(); return; }
+  if (e.target.id !== 'mkSave') return;
+  const isNew = mkEdit === 'new', old = isNew ? null : mkSet.branches[mkEdit];
+  const name = isNew ? $('mkName').value.trim() : old.name, pin = $('mkPin').value.trim(), promoter = $('mkWho').value.trim();
+  if (!name) return toast('اكتب اسم الفرع');
+  if (!/^\d{4,8}$/.test(pin)) return toast(BR_ERR.bad_pin_format);
+  const btn = e.target; btn.disabled = true; btn.textContent = 'جاري الحفظ…';
+  const r = await call('mkSaveBranch', { admin: true, pin: adminPin, isNew, name, branchPin: pin, promoter }).catch(() => null);
+  btn.disabled = false; btn.textContent = 'حفظ';
+  if (r && !r.error){ toast(isNew ? `تمت إضافة ${name} ✓` : `تم حفظ ${name} ✓`); mkEdit = null; mkSet = null; renderBoard(); loadMkSet(); }
+  else toast((r && BR_ERR[r.error]) || 'تعذر الحفظ');
+});
 
 // Branches: change a branch's PIN, product list or type, or add a new branch.
 let admBr = null, brEdit = null, brBusy = false;   // brEdit: index in admBr.branches, or 'new'
@@ -977,7 +1044,8 @@ function renderBoard(){
   if (!adminPin) return renderOrders();
   if (admMod === 'orders') return renderOrders();
   const body = admMod === 'att' ? attBoardHTML() : admMod === 'sales' ? (aRep ? adminSalesHTML() : '<div class="notice">جاري تحميل المبيعات…</div>')
-    : admMod === 'stock' ? admStockHTML() : admMod === 'branches' ? admBranchesHTML() : admMod === 'locs' ? admLocsHTML() : admHomeHTML();
+    : admMod === 'stock' ? admStockHTML() : admMod === 'branches' ? admBranchesHTML() : admMod === 'locs' ? admLocsHTML()
+    : admMod === 'mkset' ? mkSetHTML() : admHomeHTML();
   v.innerHTML = (admMod === 'home' ? '' : admBar(admMod)) + body;
 }
 $('view-board').addEventListener('click', async e => {
