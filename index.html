@@ -769,11 +769,19 @@ const ADM_APPS = [
   ['locs', '📍', 'مواقع العمل', 'موقع كل فرع والنطاق المسموح للحضور'],
   ['ceo', '📊', 'ملخص المدير', 'صفحة المدير التنفيذي', 'ceo.html'],
   ['hours', '⏱️', 'ملف ساعات الدوام', 'ملف Google للموارد البشرية', 'https://docs.google.com/spreadsheets/d/1OhJShpcG69p5H3BJ9194atBmM_lya01ve-B-B0QDIFU/edit'],
-  ['mk', '🏪', 'مخازن العناية', 'مبيعات وحضور فروع المخازن', '/makhazen-sales/']
+  ['mk', '🏪', 'مخازن العناية', 'مبيعات وحضور فروع المخازن']
 ];
 const admTitle = m => (ADM_APPS.find(a => a[0] === m) || [])[2] || '';
 const admBar = m => `<div class="admbar"><button data-adm="home">☰ الرئيسية</button>${m && m !== 'home' ? `<span aria-hidden="true">‹</span><b>${admTitle(m)}</b>` : ''}</div>`;
 function admGo(m){
+  // مخازن العناية: the server hands the board PIN holder the Makhazen manager PIN, so no second PIN is typed.
+  if (m === 'mk'){
+    call('adminMkPin', { admin: true, pin: adminPin }).then(r => {
+      if (r && r.pin){ try { localStorage.setItem('mk_pin', r.pin); } catch (e) {} }
+      location.href = '/makhazen-sales/';
+    }).catch(() => { location.href = '/makhazen-sales/'; });
+    return;
+  }
   admMod = m;
   if (m === 'products') return showTab('settings');
   if (curTab !== 'board') return showTab('board');
