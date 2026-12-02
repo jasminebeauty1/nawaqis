@@ -710,6 +710,7 @@ $('tab-home').addEventListener('click', () => showTab('home'));
 function renderHome(){
   const v = $('view-home');
   if (!branch){ v.innerHTML = ''; return; }
+  if (!window.__locAsked){ window.__locAsked = true; locCheck(); }
   const apps = [
     ...(SALES_ONLY.has(branch) ? [] : [['order', '🛒', 'طلب نواقص', 'اطلبي الأصناف الناقصة في فرعك']]),
     ['sales', '📈', 'المبيعات اليومية', 'سجلي كم حبة انباعت اليوم'],
@@ -1323,8 +1324,10 @@ async function locCheck(){
   if (!navigator.geolocation || !branch) return;
   const st = await locState();
   if (st === 'granted') return;
-  if (st === 'unknown'){ if (ls.get('locAsked') === todayKey()) return; ls.set('locAsked', todayKey()); }
-  locShow(st === 'denied');
+  if (st === 'denied') return locShow(true);
+  // Ask the phone directly: its own «سماح» popup, no explanation sheet first.
+  navigator.geolocation.getCurrentPosition(() => {}, e => { if (e.code === 1) locShow(true); },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
 }
 $('locClose').addEventListener('click', () => $('locSheet').hidden = true);
 $('locSheet').addEventListener('click', async e => {
