@@ -501,7 +501,7 @@ function renderBranches(){
   hb.innerHTML = `<div class="hello"><span>${who ? `هلا ${esc(who)} — ` : ''}فرع ${esc(branch)}${n ? ` · طلبك ${n} صنف` : ''}</span><button id="switchBranch">خروج</button></div>`;
 }
 // Branches that only record daily sales: the shortages tab is hidden for them.
-const SALES_ONLY = new Set(['السوق كيو - مخرج 17', 'السوق كيو - النسيم']);
+const SALES_ONLY = new Set();  // filled from the sheet by branchMeta; until then every branch sees shortages
 function openBranch(b){
   branch = b; ls.set('branch', b);
   if (!carts[b]){ try { carts[b] = JSON.parse(ls.get('cart:' + b) || '{}'); } catch { carts[b] = {}; } }
